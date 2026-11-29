@@ -13,7 +13,7 @@ pipeline {
             steps {
                 script {
                     def problems = []
-                    // One at a time: a no-cache build is a few CPU-minutes on brick2000.
+                    // One at a time: a no-cache build is a few CPU-minutes on bricktop.
                     for (image in brickImages().findAll { it.value.verify != false }.keySet().sort()) {
                         def info = ''
                         container('tools') {
@@ -32,7 +32,9 @@ pipeline {
                         }
                         def dir = "src-${image.split('/')[1]}"
                         def got = checkoutForBuild(image, hub.revision, dir)
-                        def rebuilt = buildImage(image, hub.tag, dir, got[0], got[1], false, true)
+                        // The platforms that tag was built for: arm64 alone before 2026-11-29.
+                        def rebuilt = buildImage(image, hub.tag, dir, got[0], got[1], false, true,
+                                                 hub.platforms ?: 'linux/arm64')
                         if (rebuilt == hub.digest) {
                             echo "verify-images: ${image}:${hub.tag} OK, ${rebuilt}"
                         } else {

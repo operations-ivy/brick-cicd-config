@@ -72,14 +72,18 @@ script in git that runs from anywhere, not a Jenkins job.
   `seed.groovy`); the pipeline calls a script in `bin/`, where the logic lives.
   Maintenance jobs run on the controller (`agent { label 'built-in' }`), which
   has the tools and secrets; the controller takes nothing else, so build and
-  test jobs get a throwaway agent pod on brick2000.
+  test jobs get a throwaway agent pod: on bricktop (the amd64 i9), image
+  builds always and tests when it can (else brick2000); build-bruce on
+  brick2000. Each job's pod YAML says so (tolerations and affinity, or a
+  nodeSelector): the agent template has no nodeSelector, since it would be
+  added to every pod (2026-11-29).
 - **Agent pods** run in the `jenkins-agents` namespace, where the controller
   may only manage pods. They run as a ServiceAccount with no token, so the
   repo code a test job runs can't call the cluster's API at all. Each test
   job's pod has the agent's `jnlp` container (it has git, and clones the
   repo) and one for the tests, with CPU and memory limits:
-  `test-brick-cicd-config` uses this Jenkins image (already on brick2000,
-  with git, Python 3 and ssh; a test keeps its tag in step with
+  `test-brick-cicd-config` uses this Jenkins image (multi-arch, with git,
+  Python 3 and ssh; a test keeps its tag in step with
   `values.yaml`), the Poetry repos the same pinned `python:3.11` image and
   Poetry as their Dockerfiles. Those two images come from Docker Hub, so a
   node that hasn't pulled them can't start a test while the internet is
@@ -98,7 +102,13 @@ script in git that runs from anywhere, not a Jenkins job.
   it, the `org.opencontainers.image.revision` and `.source` labels, no
   provenance or SBOM. A commit always builds the same digest (two `--no-cache`
   builds of wigle-sync matched on brick2000), so `verify-images` can check
-  every published image against its source. Pushes use the `dockerhub`
+  every published image against its source.
+- **Multi-arch since 2026-11-29.** Every image is built for `linux/amd64` and
+  `linux/arm64` as one tag, in a pod that must be on bricktop: amd64
+  natively, arm64 under QEMU (bricktop's host registers `qemu-aarch64` with
+  the fix-binary flag, `bricktop/install.sh`). Builds wait while bricktop is
+  down. Older tags are arm64 alone; `hub-image-info` reports a tag's
+  platforms, and `verify-images` rebuilds each tag for those. Pushes use the `dockerhub`
   credential (the Secret's `dockerhub-username` and `dockerhub-token`).
   `bin/hub-image-info` reads a tag's digest and labels from Docker Hub.
 - **Webhooks from the LAN.** Every job can be started with
@@ -229,11 +239,23 @@ for admins too, so nothing merges without that mark:
 
 ```bash
 jenkins/image-tag --write && git commit -am ... && git push   # the fix, on a branch
-jenkins/release                    # build and push the tag on brick2000's BuildKit
+jenkins/release                    # build and push the tag: arm64 on brick2000, amd64 on the laptop
 gh api repos/operations-ivy/brick-cicd-config/statuses/"$(git rev-parse HEAD)" \
     -f state=success -f context=jenkins-image -f description="built by hand (jenkins/release)"
 # merge the PR; Argo CD deploys it
 jenkins/release --check            # wait for it to run, check every job loaded
+```
+
+`jenkins/release` builds both architectures, each natively, with the
+`brick-multi` builder: brick2000's BuildKit (as `brick2000-arm64`,
+brick-k8s-config README) for arm64, and the laptop's own Docker for amd64.
+One-time setup on the laptop:
+
+```bash
+docker buildx create --name brick-multi --driver docker-container --platform linux/arm64 \
+  --buildkitd-config ~/code/brick-k8s-config/build/buildkitd.toml --bootstrap brick2000
+docker buildx create --name brick-multi --append --driver docker-container --platform linux/amd64 \
+  --bootstrap default
 ```
 
 Mark only a commit whose tag `jenkins/release` just built or found on Docker
@@ -779,7 +801,7 @@ webhook without it) after merging, to go back to `main`. Deploy logs:
 
 brick9000 builds no images (brick-cicd-config#30): compiling starved the
 board. App images build in Jenkins' `build-image` job and the Jenkins image in
-`build-branches`, both on brick2000's BuildKit; the front door's
+`build-branches`, both in a BuildKit pod on bricktop (multi-arch); the front door's
 `brick-proxy` by hand with the `brick2000-arm64` builder (brick-k8s-config
 README). `jenkins/release` is the laptop fallback for the Jenkins image.
 

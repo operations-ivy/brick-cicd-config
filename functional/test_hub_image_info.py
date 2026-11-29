@@ -65,5 +65,36 @@ class HubImageInfo(unittest.TestCase):
         self.assertEqual(json.loads(out)["error"], "no tags")
 
 
+
+BLOBS = "https://registry-1.docker.io/v2/whitepatrick/new/blobs/"
+CONFIG = {"architecture": "arm64", "os": "linux",
+          "config": {"Labels": {"org.opencontainers.image.revision": "abc"}}}
+
+
+class Platforms(unittest.TestCase):
+    """The platforms a tag was built for, which verify-images rebuilds."""
+
+    def test_a_single_manifest_is_its_configs_platform(self):
+        manifest = {"mediaType": "application/vnd.oci.image.manifest.v1+json", "config": {"digest": "sha256:c"}}
+        code, out = run({MANIFESTS + "1.0": ({"Docker-Content-Digest": "sha256:m"}, manifest),
+                         BLOBS + "sha256:c": ({}, CONFIG)}, "--kv", "whitepatrick/new", "1.0")
+        self.assertEqual(code, 0)
+        self.assertIn("platforms=linux/arm64\n", out)
+        self.assertIn("digest=sha256:m\n", out)
+
+    def test_an_index_lists_its_platforms_without_attestations(self):
+        index = {"mediaType": "application/vnd.oci.image.index.v1+json", "manifests": [
+            {"digest": "sha256:a", "platform": {"os": "linux", "architecture": "amd64"}},
+            {"digest": "sha256:b", "platform": {"os": "linux", "architecture": "arm64"}},
+            {"digest": "sha256:x", "platform": {"os": "unknown", "architecture": "unknown"}}]}
+        arm64 = {"mediaType": "application/vnd.oci.image.manifest.v1+json", "config": {"digest": "sha256:c"}}
+        code, out = run({MANIFESTS + "2.0": ({"Docker-Content-Digest": "sha256:i"}, index),
+                         MANIFESTS + "sha256:b": ({}, arm64),
+                         BLOBS + "sha256:c": ({}, CONFIG)}, "--kv", "whitepatrick/new", "2.0")
+        self.assertEqual(code, 0)
+        self.assertIn("platforms=linux/amd64,linux/arm64\n", out)
+        self.assertIn("digest=sha256:i\n", out)  # the index's: what a multi-arch build reports
+        self.assertIn("revision=abc\n", out)
+
 if __name__ == "__main__":
     unittest.main()

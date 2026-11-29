@@ -1,8 +1,8 @@
 // Reproducible image builds, shared by build-image and verify-images so the
 // verify rebuilds exactly the way the build built.
 //
-// A build runs in a throwaway pod on brick2000 (buildkitPod): rootless
-// BuildKit, pinned by digest (another version can lay out layers
+// A build runs in a throwaway pod on bricktop (buildkitPod, the cluster's
+// amd64 node, an i9): rootless BuildKit, pinned by digest (another version can lay out layers
 // differently and change the digest), the agent's own container (git), and
 // this Jenkins image as "tools" (hub-image-info). SOURCE_DATE_EPOCH is the
 // commit's time and file timestamps are rewritten to it, so a commit always
@@ -29,6 +29,13 @@ def brickImages() {
     ]
 }
 
+// Every image is built for both architectures, as one multi-arch tag: amd64
+// natively and arm64 through QEMU (bricktop's host registers qemu-aarch64 for
+// binfmt with the fix-binary flag, bricktop/install.sh), so the pod has to be
+// on bricktop. It waits while bricktop is down.
+// Since 2026-11-29; older tags are arm64 only, and verify-images rebuilds
+// each tag for the platforms Docker Hub has for it.
+
 // The pod. Rootless BuildKit needs seccomp and AppArmor unconfined and no
 // process sandbox (it has no user namespaces to make one); it still runs as
 // uid 1000, with no service-account token (values.yaml).
@@ -37,6 +44,10 @@ def buildkitPod() {
 apiVersion: v1
 kind: Pod
 spec:
+  nodeSelector:
+    kubernetes.io/arch: amd64
+  tolerations:
+    - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
   containers:
     - name: buildkit
       image: moby/buildkit:v0.32.2-rootless@sha256:504731e577c20559c00f968f33219f30115e70be29ab96728d1d06e963fc494b
@@ -92,14 +103,19 @@ def checkoutForBuild(String image, String ref, String dir) {
 }
 
 // Build image:tag from dir (a checkout at revision, committed at epoch) and
-// return the image's manifest digest. push: also push it to Docker Hub
-// (the dockerhub credential). noCache: build every layer from scratch.
+// return the image's manifest digest (the index's, for more than one
+// platform). push: also push it to Docker Hub (the dockerhub credential).
+// noCache: build every layer from scratch. platforms: BuildKit's list.
 def buildImage(String image, String tag, String dir, String revision, String epoch,
-               boolean push = false, boolean noCache = false) {
+               boolean push = false, boolean noCache = false, String platforms = 'linux/amd64,linux/arm64') {
+    if (!(platforms ==~ /linux\/(amd64|arm64)(,linux\/(amd64|arm64))*/)) {
+        error("build: bad platforms '${platforms}'")
+    }
     def entry = brickImages()[image]
     def context = entry.context ? "${dir}/${entry.context}" : dir
     def opts = "--frontend dockerfile.v0 --local context='${context}' --local dockerfile='${context}' " +
                "--opt filename='${entry.dockerfile}' --opt build-arg:SOURCE_DATE_EPOCH=${epoch} " +
+               "--opt platform=${platforms} " +
                (entry.tagArg ? "--opt build-arg:${entry.tagArg}=${tag} " : '') +
                "--opt label:org.opencontainers.image.revision=${revision} " +
                "--opt label:org.opencontainers.image.source=https://github.com/operations-ivy/${entry.repo} " +

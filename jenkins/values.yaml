@@ -19,7 +19,7 @@ controller:
   image:
     registry: docker.io
     repository: whitepatrick/brick-jenkins
-    tag: "2.580.1-c7c5e089cece"
+    tag: "2.580.1-2d2013a4e708"
     pullPolicy: IfNotPresent
   # The chart's own plugin download would need the internet on every start;
   # the image has them instead. overwritePlugins clears the home's plugins on
@@ -129,10 +129,13 @@ controller:
                       password: "${dockerhub-token}"
 
 agent:
-  # Build and test pods also go on brick2000: more RAM, and workspaces on the
-  # NVMe. Only jobs that ask for an agent label get one (EXCLUSIVE).
-  nodeSelector:
-    chuck.io/storage-node: "true"
+  # No nodeSelector: each job's pod says where it goes (2026-11-29). Every
+  # job brings its own pod YAML, which replaces this template's YAML
+  # (yamlMergeStrategy override), but a nodeSelector here would still be
+  # added to every pod and would keep them all off bricktop. Tests go on
+  # bricktop (the amd64 i9) and fall back to brick2000; image builds need
+  # bricktop (lib/build.groovy); build-bruce stays on brick2000.
+  # Only jobs that ask for an agent label get one (EXCLUSIVE).
   nodeUsageMode: EXCLUSIVE
   # Their own namespace (namespace.yaml), where the jenkins ServiceAccount may
   # only manage pods (the chart's schedule-agents Role). Test jobs run each

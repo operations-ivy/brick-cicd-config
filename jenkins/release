@@ -10,9 +10,10 @@
 #                             then check every job loaded (restart once if not)
 #
 # The image tag in values.yaml names one build of this directory. If Docker
-# Hub doesn't have it yet, build it natively on brick2000's BuildKit (the
-# brick2000-arm64 builder, see brick-k8s-config's README) and push it; if it
-# does, check it was built from the same files. Run it from a clean,
+# Hub doesn't have it yet, build it for both architectures, each natively
+# (the brick-multi builder: brick2000's BuildKit for arm64 and the laptop's
+# for amd64, README "Releasing") and push it; if it does, check it was built
+# from the same files. Run it from a clean,
 # committed tree, so the image matches a commit.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -35,7 +36,7 @@ built=$(docker buildx imagetools inspect "$image" \
     --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}' 2>/dev/null || true)
 if [ -z "$built" ]; then
     echo "release: building $image at $revision"
-    docker buildx build --builder brick2000-arm64 --platform linux/arm64 \
+    docker buildx build --builder brick-multi --platform linux/amd64,linux/arm64 \
         --build-arg "BRICK_JENKINS_TAG=$tag" \
         --label "org.opencontainers.image.revision=$revision" \
         --label "org.opencontainers.image.source=https://github.com/operations-ivy/brick-cicd-config" \
