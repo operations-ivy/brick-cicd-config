@@ -1096,6 +1096,12 @@ ssh zaphod@192.168.1.165 'sh /tmp/bricktop-install/install.sh; rm -rf /tmp/brick
   the board's NCT6798D, so node-exporter has the board's fan headers:
   `node_hwmon_fan_rpm{chip="platform_nct6775_656"}`, with the AIO pump on
   `fan5` (~2600 rpm) and the CPU fan header on `fan2`.
+- **`bricktop-cpu-cap.service`** caps every core at 4.7 GHz (`scaling_max_freq`)
+  at boot, before k3s. The BIOS (ASUS 2603) overclocks all cores to 5.1 GHz;
+  under load on 2026-11-29 that gave a corrected machine check (Bank 0, an
+  instruction fetch), then an `invalid opcode` oops, and k3s' `panic_on_oops`
+  rebooted the node. 4.7 GHz is the i9-9900K's stock all-core turbo. Remove
+  it once the BIOS runs at Intel's limits (Multi-Core Enhancement off).
 - liquidctl and the service share one USB device: stop `bricktop-hub`
   before running `liquidctl` by hand. The motherboard's ASUS Aura
   controller (`0b05:18a3`) isn't liquidctl's, and is left alone.

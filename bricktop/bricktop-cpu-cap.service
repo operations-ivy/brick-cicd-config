@@ -1,0 +1,17 @@
+# Cap bricktop's CPU at 4.7 GHz, the i9-9900K's stock all-core turbo
+# (brick-cicd-config bricktop/). Its BIOS overclocks every core to 5.1 GHz,
+# and under load that corrupted instruction fetches: a corrected machine
+# check, then an invalid-opcode oops and a panic (2026-11-29). Keep this
+# until the BIOS runs at Intel's limits. Installed by bricktop/install.sh.
+[Unit]
+Description=Cap bricktop's CPU at 4.7 GHz (the BIOS overclock is unstable)
+Before=k3s-agent.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=MAX_KHZ=4700000
+ExecStart=/bin/sh -c 'for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_max_freq; do echo "$MAX_KHZ" > "$f"; done'
+
+[Install]
+WantedBy=multi-user.target

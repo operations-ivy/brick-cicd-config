@@ -9,6 +9,8 @@
 # - qemu-user-binfmt: arm64 binaries run under QEMU (binfmt, with the
 #   fix-binary flag, so inside containers too), for Jenkins' multi-arch image
 #   builds (jenkins/lib/build.groovy).
+# - bricktop-cpu-cap: every core capped at 4.7 GHz, the stock all-core
+#   turbo, at boot and before k3s; the BIOS overclock to 5.1 GHz is unstable.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -19,8 +21,11 @@ sudo modprobe nct6775
 
 sudo install -d /usr/local/lib/bricktop-hub /var/lib/node-exporter-textfile
 sudo install -m 644 "$here/bricktop_hub.py" /usr/local/lib/bricktop-hub/
-sudo install -m 644 "$here/bricktop-hub.service" /etc/systemd/system/
+sudo install -m 644 "$here/bricktop-hub.service" "$here/bricktop-cpu-cap.service" /etc/systemd/system/
 sudo systemctl daemon-reload
+sudo systemctl enable --quiet --now bricktop-cpu-cap
+sudo systemctl restart bricktop-cpu-cap
+[ "$(sort -u /sys/devices/system/cpu/cpu*/cpufreq/scaling_max_freq)" = 4700000 ]
 sudo systemctl enable --quiet bricktop-hub
 sudo systemctl restart bricktop-hub
 sleep 3
