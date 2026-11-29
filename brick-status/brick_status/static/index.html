@@ -245,9 +245,10 @@
   :is(.node, .ncard) .v.dsk.warn { color: var(--amber); } :is(.node, .ncard) .v.dsk.fail { color: var(--red); }
   .node .bar.dsk { height: 0.7em; }
 
-  /* Button 5: every node in full, over the CRT, the lamp and the strip. */
+  /* Button 5: every node in full, over the CRT, the lamp and the strip. The
+     CRT's full screen (button 6) still wins: it's only hidden when it isn't. */
   body.nodes-full main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-  body.nodes-full #crt, body.nodes-full #ls-panel, body.nodes-full #nodes-panel { display: none; }
+  body.nodes-full:not(.crt-full) #crt, body.nodes-full #ls-panel, body.nodes-full #nodes-panel { display: none; }
   body.nodes-full #main-panel { grid-row: 1; grid-column: 1; }
   .node-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55em 1em; align-content: start; }
   .ncard { border: 1px solid var(--edge); padding: 0.25em 0.5em 0.35em; min-width: 0; }
@@ -778,7 +779,13 @@ function render(s) {
     setHTML("main-list", shippedTile(s, s.hidden_jobs || []));
     setState("main-panel", worst([g.builds?.state || "unknown", g.argocd?.state || "ok"]));
   }
-  document.body.classList.toggle("nodes-full", view === "nodes");
+  // The CRT's box changes when the nodes' page comes or goes: start its
+  // programs again below, so they measure the box they're in (a terminal
+  // started while hidden kept a too-small grid in the full screen).
+  if (document.body.classList.contains("nodes-full") !== (view === "nodes")) {
+    document.body.classList.toggle("nodes-full", view === "nodes");
+    matrix.stop(); matrixLog.stop();
+  }
   setHTML("nodes-panel", nodesStrip(s));
   fitView(view);
 
@@ -788,7 +795,9 @@ function render(s) {
   const split = program.name === "activity" && !!s.crt?.activity_log;
   crt.className = `crt panel ${s.overall || "unknown"}${split ? " split" : ""}`;
   document.getElementById("crt-label").textContent = "> " + crtLabel(s);
-  if (s.mode !== "quiet") {
+  // Hidden under the nodes' page (and not on the full screen): nothing to draw.
+  const crtHidden = view === "nodes" && !crtFull;
+  if (s.mode !== "quiet" && !crtHidden) {
     matrix.start(matrixColour(s), program);
     if (split) matrixLog.start(matrixColour(s), s.crt.activity_log);
     else matrixLog.stop();
