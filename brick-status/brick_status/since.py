@@ -29,7 +29,7 @@ def anomaly_keys(summary: dict, vitals: list[dict], host_state: dict, hostname: 
     keys = {f"{group}/{c['name']}" for group, g in (summary.get("groups") or {}).items()
             for c in g.get("checks", []) if c.get("state") in NOT_FINE}
     for n in vitals:
-        if n.get("temp_warn", (n.get("temp") or 0) >= TEMP_WARN_C):
+        if n.get("temp_warn", (n.get("temp") or 0) >= temp_limits(n)[0]):
             keys.add(f"{n['node']}/temp")
         if (n.get("disk") or 0) >= DISK_WARN_PCT:
             keys.add(f"{n['node']}/disk")
@@ -40,10 +40,18 @@ def anomaly_keys(summary: dict, vitals: list[dict], host_state: dict, hostname: 
     return keys
 
 
+def temp_limits(vital: dict) -> tuple[float, float]:
+    """A node's temperature warning level and the level it clears below: its own
+    "temp_limits" (an x86 node, checks.py) or the Pi's TEMP_WARN_C/TEMP_CLEAR_C."""
+    if limits := vital.get("temp_limits"):
+        return limits[0], limits[0] - (TEMP_WARN_C - TEMP_CLEAR_C)
+    return TEMP_WARN_C, TEMP_CLEAR_C
+
+
 class TempWarnings:
-    """Which nodes have a temperature warning: raised at TEMP_WARN_C, cleared
-    below TEMP_CLEAR_C. `mark` sets each vital's "temp_warn", which the page
-    and `anomaly_keys` read."""
+    """Which nodes have a temperature warning: raised at the node's warning
+    level, cleared below its clear level (temp_limits). `mark` sets each
+    vital's "temp_warn", which the page and `anomaly_keys` read."""
 
     def __init__(self) -> None:
         self.warm: set[str] = set()
@@ -51,9 +59,10 @@ class TempWarnings:
     def mark(self, vitals: list[dict]) -> None:
         for n in vitals:
             node, temp = n["node"], n.get("temp")
-            if temp is None or temp < TEMP_CLEAR_C:
+            warn, clear = temp_limits(n)
+            if temp is None or temp < clear:
                 self.warm.discard(node)
-            elif temp >= TEMP_WARN_C:
+            elif temp >= warn:
                 self.warm.add(node)
             n["temp_warn"] = node in self.warm
 

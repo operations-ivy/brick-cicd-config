@@ -220,15 +220,22 @@
   .crt.ok { --s: var(--green); } .crt.warn { --s: var(--amber); } .crt.fail { --s: var(--red); }
   .crt, .crt * { cursor: none !important; }
 
-  /* The nodes: a strip along the bottom, smaller than before (#45). */
-  .nodes { grid-column: 1 / -1; grid-row: 3; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
-           gap: 0.9em; padding: 0.95em 0.6em 0.35em; --s: var(--cyan); }
-  .node { display: grid; grid-template-columns: auto 1fr auto; gap: 0.05em 0.35em; align-items: center; font-size: 0.85em; min-width: 0; }
-  .node .host { grid-column: 1 / -1; font-size: 1.15em; color: var(--cyan); white-space: nowrap; }
+  /* The nodes: a strip along the bottom (#45), a row per node in two columns,
+     filled top to bottom then left to right, so 4 to 8 nodes fit without
+     taking room from the other tiles (#193). --rows is set by nodes(). */
+  .nodes { grid-column: 1 / -1; grid-row: 3; padding: 1.15em 0.6em 0.3em; --s: var(--cyan); }
+  .node-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 1), auto);
+               grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.12em 1.2em; }
+  /* Each half opens with a header row (DSK CPU MEM TMP once, not on every
+     node), so the meters get the width the labels took. */
+  .node { display: grid; grid-template-columns: 4.6em repeat(4, minmax(1.2em, 1fr) 1.9em); gap: 0 0.35em;
+          align-items: center; font-size: 0.74em; min-width: 0; white-space: nowrap; }
+  .node .host { color: var(--cyan); overflow: hidden; }
+  .node.head .k { grid-column: span 2; font-size: 0.9em; }
   .node .host::before { content: "> "; color: var(--magenta); }
   .node .k { color: var(--dim); }
-  .node .v { color: var(--dim); text-align: right; min-width: 2.6em; }
-  .node .bar { --n: 8; height: 0.5em; }
+  .node .v { color: var(--dim); text-align: right; min-width: 0; }
+  .node .bar { --n: 5; height: 0.5em; }
   /* Only the reading that's off flashes, never the host (the user, 2026-11-07). */
   .node .v.warn { color: var(--amber); } .node .v.fail { color: var(--red); }
   .node .bar.fail, .node .v.fail { animation: blink 1s steps(2, jump-none) infinite; }
@@ -396,8 +403,9 @@ function findAnomalies(s) {
   if (s.host?.sshd === false) out.push({ state: "fail", name: "brick9000/sshd", what: "down" });
   for (const n of s.vitals || []) {
     const t = n.temp, d = n.disk;
-    // temp_warn: raised at 70°C, cleared below 68°C (since.py, TempWarnings).
-    if (n.temp_warn ?? t >= 70) out.push({ state: t >= 80 ? "fail" : "warn", name: `${n.node}/temp`, what: `${Math.round(t)}°C` });
+    // temp_warn: raised at the node's warning level, cleared 2°C under it (since.py, TempWarnings).
+    const [, tWarn, tFail] = limits("temp", n);
+    if (n.temp_warn ?? t >= tWarn) out.push({ state: t >= tFail ? "fail" : "warn", name: `${n.node}/temp`, what: `${Math.round(t)}°C` });
     if (d >= 85) out.push({ state: d >= 95 ? "fail" : "warn", name: `${n.node}/disk`, what: `${Math.round(d)}%` });
   }
   // How long each has been there (since.py keeps the first-seen times on brick9000).
@@ -525,20 +533,30 @@ function summary(s, found) {
 
 // Node vitals: [label, warn, fail, full scale], in °C here (the old page showed °F).
 const LEVELS = { disk: ["DSK", 85, 95, 100], cpu: ["CPU", 85, 95, 100], mem: ["MEM", 85, 95, 100], temp: ["TMP", 70, 80, 85] };
-function level(k, v) {
+// A node's own temperature limits (temp_limits: an x86 node, checks.py), else the Pi's.
+function limits(k, n) {
+  if (k === "temp" && n?.temp_limits) { const [warn, fail] = n.temp_limits; return ["TMP", warn, fail, fail + 5]; }
+  return LEVELS[k];
+}
+function level(k, v, n) {
   if (v === undefined || v === null) return { state: "unknown", pct: 0 };
-  const [, warn, fail, full] = LEVELS[k];
+  const [, warn, fail, full] = limits(k, n);
   return { state: v >= fail ? "fail" : v >= warn ? "warn" : "ok", pct: Math.max(0, Math.min(100, v / full * 100)) };
 }
+// Two columns, filled top to bottom: each starts with a header row (#193).
 function nodes(list) {
-  return `<h2>NODES</h2>` + (list || []).map(n => {
-    const rows = Object.keys(LEVELS).map(k => {
-      const lv = level(k, n[k]), cls = `${lv.state}${k === "disk" ? " dsk" : ""}`;
-      const v = n[k] === undefined || n[k] === null ? "--" : k === "temp" ? `${Math.round(n[k])}°` : `${Math.round(n[k])}%`;
-      return `<span class="k ${cls}">${LEVELS[k][0]}</span><span class="bar ${cls}">${segs(8, Math.ceil(lv.pct / 12.5))}</span><span class="v ${cls}">${v}</span>`;
-    }).join("");
-    return `<div class="node"><div class="host">${esc(n.node)}</div>${rows}</div>`;
-  }).join("");
+  list = list || [];
+  const rows = Math.max(1, Math.ceil(list.length / 2));
+  const head = `<div class="node head"><span></span>` +
+    Object.keys(LEVELS).map(k => `<span class="k${k === "disk" ? " dsk" : ""}">${LEVELS[k][0]}</span>`).join("") + `</div>`;
+  const row = n => `<div class="node"><span class="host">${esc(n.node)}</span>` + Object.keys(LEVELS).map(k => {
+    const lv = level(k, n[k], n), cls = `${lv.state}${k === "disk" ? " dsk" : ""}`;
+    const v = n[k] === undefined || n[k] === null ? "--" : k === "temp" ? `${Math.round(n[k])}°` : `${Math.round(n[k])}%`;
+    return `<span class="bar ${cls}">${segs(5, Math.ceil(lv.pct / 20))}</span><span class="v ${cls}">${v}</span>`;
+  }).join("") + `</div>`;
+  const halves = [list.slice(0, rows), list.slice(rows)].filter(h => h.length);
+  return `<h2>NODES</h2><div class="node-grid" style="--rows: ${rows + 1}">` +
+    halves.map(h => head + h.map(row).join("")).join("") + `</div>`;
 }
 
 // The CRT's label and colour, as before.

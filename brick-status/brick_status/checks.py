@@ -493,15 +493,27 @@ VITALS_QUERIES = {
     "disk": f'100 * (1 - node_filesystem_avail_bytes{{{NODES},mountpoint="/"}}'
             f' / node_filesystem_size_bytes{{{NODES},mountpoint="/"}})',
 }
+# An x86 node (bricktop) has no Pi "cpu-thermal" zone: its CPU package comes
+# from coretemp, with its own warn/fail limits (an i9 runs hotter than a Pi;
+# the same as brick-k8s-config's BrickCPUHot and BrickCPUThrottling alerts).
+CORETEMP = f'max by (instance) (node_hwmon_temp_celsius{{{NODES},chip="platform_coretemp_0"}})'
+X86_TEMP_LIMITS = (85, 95)
 
 
 def cluster_vitals(prom: Prometheus) -> list[dict]:
-    """CPU %, memory %, CPU temperature and root disk % for each node_exporter host."""
+    """CPU %, memory %, CPU temperature and root disk % for each node_exporter host.
+    A node whose temperature has its own limits says so in "temp_limits" (warn, fail)."""
     names = {m["instance"]: m.get("nodename", m["instance"]) for m, _ in prom.query(f"node_uname_info{{{NODES}}}")}
     nodes: dict[str, dict] = {}
     for key, promql in VITALS_QUERIES.items():
         for m, v in prom.query(promql):
             name = names.get(m.get("instance"), m.get("instance", "?"))
             nodes.setdefault(name, {"node": name})[key] = round(v, 1)
+    for m, v in prom.query(CORETEMP):
+        name = names.get(m.get("instance"), m.get("instance", "?"))
+        node = nodes.setdefault(name, {"node": name})
+        if "temp" not in node:  # a Pi's thermal zone wins if it has both
+            node["temp"] = round(v, 1)
+            node["temp_limits"] = list(X86_TEMP_LIMITS)
     # brick420 before brick2000: order by the number in the name, not as text.
     return sorted(nodes.values(), key=lambda n: (len(n["node"]), n["node"]))
