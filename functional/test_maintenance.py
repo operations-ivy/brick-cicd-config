@@ -69,6 +69,14 @@ class Pure(unittest.TestCase):
                          ["brick69"])
         self.assertEqual(got, ["brick69", "brick666", "brick1982", "brick2000", "brick9000"])
 
+    def test_a_scraped_host_is_listed_whatever_its_name(self):
+        # lidlesseye has its own scrape job but isn't a brick; the laptop has neither.
+        got = mt.choices(["brick2000"], ["brick9000", "laptop"], [], ["lidlesseye", "brick9000", "brick1982:9100"])
+        self.assertEqual(got, ["brick1982", "brick2000", "brick9000", "lidlesseye"])
+
+    def test_junk_and_brick420_never_listed(self):
+        self.assertEqual(mt.choices([], [], ["brick420"], ["10.42.0.7:8080", "Not A Host", ""]), [])
+
     def test_active_windows(self):
         self.assertEqual(mt.active({"a": 50, "b": 200, "c": math.inf}, 100), {"b": 200, "c": math.inf})
 
@@ -81,6 +89,7 @@ class WithStubs(unittest.TestCase):
             "brick_maintenance_until_seconds": [({"node": "brick666"}, 1.0), ({"node": "brick1982"}, math.inf)],
             "kube_node_status_condition": [({"node": "brick420"}, 1), ({"node": "brick2000"}, 1)],
             "node_uname_info": [({"nodename": "brick9000"}, 1)],
+            'up{job=~".+-node"}': [({"instance": "lidlesseye"}, 0)],
         })
         self.addCleanup(self.prom.close)
         patcher = mock.patch.multiple(mt, PUSHGATEWAY=self.push.url, PROMETHEUS=self.prom.url)
@@ -110,6 +119,17 @@ class WithStubs(unittest.TestCase):
         self.assertEqual(self.push.calls, [("DELETE", "/metrics/job/maintenance/node/brick666", "")])
         self.assertIn("out of maintenance", said)
 
+    def test_a_host_that_isnt_a_brick_gets_a_window(self):
+        said = self.run_window(NODE="lidlesseye", DURATION="24h", END="false")
+        self.assertEqual(self.push.calls[0][:2], ("PUT", "/metrics/job/maintenance/node/lidlesseye"))
+        self.assertIn("lidlesseye: in maintenance", said)
+
+    def test_a_name_that_isnt_a_host_is_refused(self):
+        for node in ("", "Brick 666", "../x", "a/b"):
+            with self.subTest(node=node), self.assertRaises(SystemExit):
+                self.run_window(NODE=node, DURATION="1h", END="false")
+        self.assertEqual(self.push.calls, [])
+
     def test_brick420_is_refused(self):
         with self.assertRaises(SystemExit):
             self.run_window(NODE="brick420", DURATION="1h", END="false")
@@ -122,14 +142,15 @@ class WithStubs(unittest.TestCase):
                 self.assertEqual(mt.refresh(path), mt.CHANGED)
                 # brick666's window ended at 1.0: deleted, and not listed (monitoring hasn't seen it)
                 self.assertEqual(self.push.calls, [("DELETE", "/metrics/job/maintenance/node/brick666", "")])
-                self.assertEqual(Path(path).read_text(), "brick1982\nbrick2000\nbrick9000\n")
+                self.assertEqual(Path(path).read_text(), "brick1982\nbrick2000\nbrick9000\nlidlesseye\n")
                 self.assertEqual(mt.refresh(path), 0)  # unchanged: no re-seed
 
     def test_refresh_lists_bricks_seen_lately_not_only_online(self):
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
             mt.refresh(Path(d) / "choices")
-        looked = [q for q in self.prom.queries if "kube_node_status_condition" in q or "node_uname_info" in q]
-        self.assertEqual(len(looked), 2)
+        looked = [q for q in self.prom.queries
+                  if "kube_node_status_condition" in q or "node_uname_info" in q or 'job=~".+-node"' in q]
+        self.assertEqual(len(looked), 3)
         for q in looked:  # over the last 7 days, so a brick that's off for a move is still listed
             self.assertIn("max_over_time(", q)
             self.assertIn("[7d]", q)
