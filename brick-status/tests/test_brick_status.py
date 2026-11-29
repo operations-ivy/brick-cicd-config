@@ -615,6 +615,23 @@ class ChecksTest(unittest.TestCase):
         self.assertEqual([n["node"] for n in got], ["brick420", "brick2000"])
         self.assertEqual(got[1]["cpu"], 7.5)
 
+    def test_an_x86_node_reads_coretemp_with_its_own_limits(self):
+        class Prom:
+            def query(self, q):
+                if "node_uname_info" in q:
+                    return [({"instance": "a:1", "nodename": "brick666"}, 1), ({"instance": "t:1", "nodename": "bricktop"}, 1)]
+                if "cpu-thermal" in q:
+                    return [({"instance": "a:1"}, 61.04)]
+                if "platform_coretemp_0" in q:
+                    return [({"instance": "t:1"}, 31.0), ({"instance": "a:1"}, 99.0)]
+                return []
+        got = {n["node"]: n for n in checks.cluster_vitals(Prom())}
+        self.assertEqual(got["bricktop"]["temp"], 31.0)
+        self.assertEqual(got["bricktop"]["temp_limits"], [85, 95])
+        # A Pi keeps its thermal zone and the Pi's limits, whatever else it reports.
+        self.assertEqual(got["brick666"]["temp"], 61.0)
+        self.assertNotIn("temp_limits", got["brick666"])
+
     def test_vitals_only_ask_the_clusters_node_exporter(self):
         """brick9000 reads its own; brick69 is scraped too, but isn't a node."""
         asked = []
@@ -853,14 +870,12 @@ class MetricsTest(unittest.TestCase):
 
     def test_button_names(self):
         from brick_status.config import BUTTON_KEYS, KEY_LEFT, KEY_WAKE
-        # The sixth is the check button (since 2026-11-08), named for that.
+        # #193: button 5 is the nodes' page, button 6 the CRT; the check is on ENT only.
         self.assertEqual([button_name(k) for k in BUTTON_KEYS],
-                         ["overview", "cluster", "nightshift", "anomalies", "crt", "check"])
+                         ["overview", "cluster", "nightshift", "anomalies", "nodes", "crt"])
         # #173: button 2 is the cluster screen, button 3 the night shift; the recent builds left.
-        self.assertEqual(VIEWS, ["overview", "cluster", "nightshift", "anomalies"])
+        self.assertEqual(VIEWS, ["overview", "cluster", "nightshift", "anomalies", "nodes"])
         self.assertEqual(button_name(KEY_WAKE), "side")
-        from brick_status.config import KEY_CHECK
-        self.assertEqual(button_name(KEY_CHECK), "check")
         from brick_status.config import KEY_CHECK_SIDE
         self.assertEqual(button_name(KEY_CHECK_SIDE), "check_side")
         self.assertEqual(button_name(KEY_LEFT), "left")
@@ -871,12 +886,27 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(button_name(999), "other")
 
     def test_the_check_and_party_buttons(self):
-        from brick_status.config import BUTTON_KEYS, KEY_CHECK, KEY_CHECK_SIDE, KEY_LAMP, KEY_PARTY, KEY_WAKE
-        self.assertEqual(KEY_CHECK, BUTTON_KEYS[5])  # the bottom row's right-hand button
+        from brick_status.config import BUTTON_KEYS, CRT_BUTTON, KEY_CHECK_SIDE, KEY_LAMP, KEY_PARTY, KEY_WAKE
+        self.assertEqual(CRT_BUTTON, 5)  # the bottom row's right-hand button (#193)
         self.assertEqual(KEY_PARTY, 24)  # 1UP, KEY_O
         self.assertEqual(KEY_CHECK_SIDE, 28)  # the right side, ENT, KEY_ENTER
-        self.assertNotIn(KEY_CHECK_SIDE, BUTTON_KEYS)
-        self.assertEqual(len({KEY_CHECK, KEY_CHECK_SIDE, KEY_LAMP, KEY_PARTY, KEY_WAKE}), 5)
+        for key in (KEY_CHECK_SIDE, KEY_LAMP, KEY_PARTY, KEY_WAKE):
+            self.assertNotIn(key, BUTTON_KEYS)
+        self.assertEqual(len({KEY_CHECK_SIDE, KEY_LAMP, KEY_PARTY, KEY_WAKE}), 4)
+
+    def test_the_nodes_button_lights_by_the_worst_reading(self):
+        from brick_status import lights
+        ok = {"node": "brick420", "disk": 39, "cpu": 4, "mem": 25, "temp": 47}
+        self.assertEqual(lights.node_state(ok), "ok")
+        self.assertEqual(lights.node_state({**ok, "disk": 90}), "warn")
+        self.assertEqual(lights.node_state({**ok, "temp": 81}), "fail")  # a Pi past 80 °C
+        x86 = {"node": "bricktop", "disk": 6, "temp": 81, "temp_limits": [85, 95]}
+        self.assertEqual(lights.node_state(x86), "ok")  # fine for an i9
+        self.assertEqual(lights.node_state({**x86, "temp": 96}), "fail")
+        self.assertEqual(lights.node_state({"node": "x"}), "unknown")
+        states = lights.view_states({"groups": {}, "vitals": [ok, {**ok, "node": "b", "mem": 88}]})
+        self.assertEqual(states["nodes"], "warn")
+        self.assertEqual(lights.view_states({"groups": {}})["nodes"], "unknown")
 
     def test_http_paths_are_bounded(self):
         self.assertEqual(board_metrics.http_path("/static/vendor/xterm.js"), "/static/")
@@ -2771,6 +2801,18 @@ class SinceTest(unittest.TestCase):
             warm.mark(vitals)
             seen.append(vitals[0]["temp_warn"])
         self.assertEqual(seen, [False, True, True, True, False, False, False, True])
+
+    def test_an_x86_node_warns_at_its_own_level(self):
+        from brick_status import since
+        warm = since.TempWarnings()
+        seen = []
+        for t in (75.0, 85.0, 83.5, 82.9):  # warn at 85, clear below 83
+            vitals = [{"node": "bricktop", "temp": t, "temp_limits": [85, 95]}]
+            warm.mark(vitals)
+            seen.append(vitals[0]["temp_warn"])
+        self.assertEqual(seen, [False, True, True, False])
+        hot = [{"node": "bricktop", "temp": 75.0, "temp_limits": [85, 95]}]
+        self.assertEqual(since.anomaly_keys({}, hot, {}, "brick9000"), set())  # 75 °C is fine for it
 
     def test_keys_follow_the_temperature_warning(self):
         from brick_status import since

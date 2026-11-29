@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 import structlog
 
+from . import since
 from .checks import ACTIVE, FAIL, OK, UNKNOWN, WARN, worst
 
 log = structlog.get_logger(__name__)
@@ -29,9 +30,26 @@ STATE_COLOURS = {OK: GREEN, WARN: AMBER, FAIL: RED, ACTIVE: GREEN, UNKNOWN: GREY
 CLUSTER_GROUPS = ("cluster", "argocd", "services", "wigle")
 
 
+# The page's node meters' levels (static/index.html LEVELS): warn, fail.
+NODE_LEVELS = {"disk": (85, 95), "cpu": (85, 95), "mem": (85, 95)}
+
+
+def _level(value: float, warn: float, fail: float) -> str:
+    return FAIL if value >= fail else WARN if value >= warn else OK
+
+
+def node_state(vital: dict) -> str:
+    """One node's worst reading, by the page's levels and its own temperature limits."""
+    warn, _clear = since.temp_limits(vital)  # (warn, clear): the fail level is temp_fail's
+    levels = {**NODE_LEVELS, "temp": (warn, since.temp_fail(vital))}
+    states = [_level(v, *limits) for key, limits in levels.items() if (v := vital.get(key)) is not None]
+    return worst(states) if states else UNKNOWN
+
+
 def view_states(summary: dict) -> dict[str, str]:
     """Each view's state, for its button's light: the overview is everything,
-    the cluster screen its groups (as its frame), the night shift its rows."""
+    the cluster screen its groups (as its frame), the night shift its rows,
+    the nodes their worst reading."""
     groups = summary.get("groups", {})
     states = {g: v["state"] for g, v in groups.items()}
     states["overview"] = summary.get("overall", UNKNOWN)
@@ -43,6 +61,8 @@ def view_states(summary: dict) -> dict[str, str]:
         states["nightshift"] = worst([r["state"] for r in shift])
     else:  # nothing scheduled is fine, not unknown (worst([]) would say unknown)
         states["nightshift"] = OK
+    vitals = summary.get("vitals") or []
+    states["nodes"] = worst([node_state(v) for v in vitals]) if vitals else UNKNOWN
     return states
 
 

@@ -220,22 +220,51 @@
   .crt.ok { --s: var(--green); } .crt.warn { --s: var(--amber); } .crt.fail { --s: var(--red); }
   .crt, .crt * { cursor: none !important; }
 
-  /* The nodes: a strip along the bottom, smaller than before (#45). */
-  .nodes { grid-column: 1 / -1; grid-row: 3; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
-           gap: 0.9em; padding: 0.95em 0.6em 0.35em; --s: var(--cyan); }
-  .node { display: grid; grid-template-columns: auto 1fr auto; gap: 0.05em 0.35em; align-items: center; font-size: 0.85em; min-width: 0; }
-  .node .host { grid-column: 1 / -1; font-size: 1.15em; color: var(--cyan); white-space: nowrap; }
-  .node .host::before { content: "> "; color: var(--magenta); }
-  .node .k { color: var(--dim); }
-  .node .v { color: var(--dim); text-align: right; min-width: 2.6em; }
-  .node .bar { --n: 8; height: 0.5em; }
+  /* The nodes: a strip along the bottom (#45), one line for all of them (the
+     user, 2026-11-29: how many are fine, the fullest disk, the hottest against
+     its own limit), and a row only for a node with a reading that's off.
+     Button 5 has every node in full (#193). */
+  .nodes { grid-column: 1 / -1; grid-row: 3; padding: 1.15em 0.6em 0.3em; --s: var(--cyan); }
+  .nodes-line { display: flex; gap: 0.5em; font-size: 0.85em; white-space: nowrap; overflow: hidden; }
+  .nodes-line span { color: var(--s, var(--dim)); }
+  .nodes-line span + span::before { content: "//"; color: var(--edge); margin-right: 0.5em; }
+  .nodes-line .hint { color: var(--dim); margin-left: auto; }
+  .nodes-line .hint::before { content: none; }
+  .node { display: grid; grid-template-columns: 5.2em repeat(4, auto 4.5em 2.2em); gap: 0 0.45em;
+          align-items: center; font-size: 0.8em; min-width: 0; white-space: nowrap; margin-top: 0.15em; }
+  .node .host, .ncard .host { color: var(--cyan); overflow: hidden; }
+  .node .host::before, .ncard .host::before { content: "> "; color: var(--magenta); }
+  :is(.node, .ncard) .k { color: var(--dim); }
+  :is(.node, .ncard) .v { color: var(--dim); text-align: right; min-width: 0; }
+  .node .bar { --n: 5; height: 0.5em; }
   /* Only the reading that's off flashes, never the host (the user, 2026-11-07). */
-  .node .v.warn { color: var(--amber); } .node .v.fail { color: var(--red); }
-  .node .bar.fail, .node .v.fail { animation: blink 1s steps(2, jump-none) infinite; }
+  :is(.node, .ncard) .v.warn { color: var(--amber); } :is(.node, .ncard) .v.fail { color: var(--red); }
+  :is(.node, .ncard) .bar.fail, :is(.node, .ncard) .v.fail { animation: blink 1s steps(2, jump-none) infinite; }
   /* Disk first and brighter: the reading the user watches most. */
-  .node .k.dsk, .node .v.dsk { color: var(--text); }
-  .node .v.dsk.warn { color: var(--amber); } .node .v.dsk.fail { color: var(--red); }
+  :is(.node, .ncard) .k.dsk, :is(.node, .ncard) .v.dsk { color: var(--text); }
+  :is(.node, .ncard) .v.dsk.warn { color: var(--amber); } :is(.node, .ncard) .v.dsk.fail { color: var(--red); }
   .node .bar.dsk { height: 0.7em; }
+
+  /* Button 5: every node in full, over the CRT, the lamp and the strip. The
+     CRT's full screen (button 6) still wins: it's only hidden when it isn't. */
+  body.nodes-full main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  body.nodes-full:not(.crt-full) #crt, body.nodes-full #ls-panel, body.nodes-full #nodes-panel { display: none; }
+  body.nodes-full #main-panel { grid-row: 1; grid-column: 1; }
+  .node-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55em 1em; align-content: start; }
+  .ncard { border: 1px solid var(--edge); padding: 0.25em 0.5em 0.35em; min-width: 0; }
+  .ncard.warn { border-color: var(--amber); } .ncard.fail { border-color: var(--red); }
+  .ncard .nhead { display: flex; justify-content: space-between; gap: 0.6em; white-space: nowrap; }
+  .ncard .meta { font-size: 0.75em; color: var(--s, var(--dim)); overflow: hidden; }
+  .ncard .nrows { display: grid; grid-template-columns: auto minmax(0, 1fr) 2.4em 4.6em; gap: 0.08em 0.5em;
+                  align-items: center; font-size: 0.8em; margin-top: 0.15em; }
+  .ncard .bar { --n: 10; height: 0.55em; }
+  .ncard .bar.dsk { height: 0.75em; }
+  .ncard .lim { font-size: 0.8em; color: var(--slate); }
+  /* More than six nodes: four rows of cards, so each gets shorter. */
+  .node-cards.dense { gap: 0.3em 1em; }
+  .node-cards.dense .ncard { padding: 0.1em 0.5em 0.2em; }
+  .node-cards.dense .nrows { font-size: 0.66em; margin-top: 0; }
+  .node-cards.dense .nhead { font-size: 0.9em; }
 
   /* Footer: the six buttons and the three around the cabinet. */
   footer { display: flex; align-items: center; gap: 1.2em; padding: 0.2em 0.8em 0.3em; border-top: 2px solid var(--edge);
@@ -287,7 +316,7 @@
 <footer>
   <div class="pad" id="pad"></div>
   <div class="hint"><b>LAMP</b> tap · 2×: scene · hold: night &nbsp; <b>1UP</b> <span id="party-name">PARTY</span><br>
-    <b>SIDE</b> sleep / wake &nbsp; <b>STICK</b> ← → screens</div>
+    <b>SIDE</b> sleep / wake &nbsp; <b>ENT</b> 2×: check &nbsp; <b>STICK</b> ← → screens</div>
 </footer>
 
 <script src="/static/vendor/xterm.js"></script>
@@ -300,11 +329,12 @@ const bySeverity = (a, b) => SEVERITY.indexOf(a.state) - SEVERITY.indexOf(b.stat
 const worst = states => SEVERITY.find(s => states.includes(s)) || "ok";
 const WORD = { ok: "OK", warn: "WARN", fail: "FAIL", active: "RUN", unknown: "??" };
 
-// The six front-panel buttons (config.BUTTON_ACTIONS): screens on top, the anomalies,
-// the CRT full screen and back (config.CRT_BUTTON), and the check button
-// (config.KEY_CHECK, pressed twice). The recent builds left button 2 in #173.
+// The six front-panel buttons (config.BUTTON_ACTIONS): screens on top, then the
+// anomalies, every node in full (#193), and the CRT full screen and back
+// (config.CRT_BUTTON). The check is on the side's ENT, pressed twice (the hint).
+// The recent builds left button 2 in #173.
 const PAD = [["overview", "HOME"], ["cluster", "CLUSTER"], ["nightshift", "NIGHT SHIFT"], ["anomalies", "ANOMALIES"],
-             ["crt", "CRT"], ["check", "2× CHECK"]];
+             ["nodes", "NODES"], ["crt", "CRT"]];
 
 // The Jenkins jobs that are work, not housekeeping: build-branches and
 // maintenance-refresh alone are 2,900 of the week's 3,000 builds (2026-11-07).
@@ -396,8 +426,9 @@ function findAnomalies(s) {
   if (s.host?.sshd === false) out.push({ state: "fail", name: "brick9000/sshd", what: "down" });
   for (const n of s.vitals || []) {
     const t = n.temp, d = n.disk;
-    // temp_warn: raised at 70°C, cleared below 68°C (since.py, TempWarnings).
-    if (n.temp_warn ?? t >= 70) out.push({ state: t >= 80 ? "fail" : "warn", name: `${n.node}/temp`, what: `${Math.round(t)}°C` });
+    // temp_warn: raised at the node's warning level, cleared 2°C under it (since.py, TempWarnings).
+    const [, tWarn, tFail] = limits("temp", n);
+    if (n.temp_warn ?? t >= tWarn) out.push({ state: t >= tFail ? "fail" : "warn", name: `${n.node}/temp`, what: `${Math.round(t)}°C` });
     if (d >= 85) out.push({ state: d >= 95 ? "fail" : "warn", name: `${n.node}/disk`, what: `${Math.round(d)}%` });
   }
   // How long each has been there (since.py keeps the first-seen times on brick9000).
@@ -525,20 +556,64 @@ function summary(s, found) {
 
 // Node vitals: [label, warn, fail, full scale], in °C here (the old page showed °F).
 const LEVELS = { disk: ["DSK", 85, 95, 100], cpu: ["CPU", 85, 95, 100], mem: ["MEM", 85, 95, 100], temp: ["TMP", 70, 80, 85] };
-function level(k, v) {
+// A node's own temperature limits (temp_limits: an x86 node, checks.py), else the Pi's.
+function limits(k, n) {
+  if (k === "temp" && n?.temp_limits) { const [warn, fail] = n.temp_limits; return ["TMP", warn, fail, fail + 5]; }
+  return LEVELS[k];
+}
+function level(k, v, n) {
   if (v === undefined || v === null) return { state: "unknown", pct: 0 };
-  const [, warn, fail, full] = LEVELS[k];
+  const [, warn, fail, full] = limits(k, n);
   return { state: v >= fail ? "fail" : v >= warn ? "warn" : "ok", pct: Math.max(0, Math.min(100, v / full * 100)) };
 }
-function nodes(list) {
-  return `<h2>NODES</h2>` + (list || []).map(n => {
+// Is the node up: its cluster check (Ready, NotReady, a maintenance window), or a
+// host outside the cluster (brick9000).
+function readiness(n, s) {
+  const c = (s.groups?.cluster?.checks || []).find(c => c.name === n.node);
+  if (!c) return { state: "ok", text: "not in k3s" };
+  return { state: c.state, text: /^Ready$/.test(c.detail) ? "READY" : c.detail };
+}
+// A node's worst state: its readiness and every reading against its levels.
+function nodeHealth(n, s) {
+  const states = [readiness(n, s).state, ...Object.keys(LEVELS).map(k => level(k, n[k], n).state)].filter(x => x !== "unknown");
+  return states.length ? worst(states) : "unknown";
+}
+const reading = (k, n) => n[k] === undefined || n[k] === null ? "--" : k === "temp" ? `${Math.round(n[k])}°` : `${Math.round(n[k])}%`;
+// The strip: one line for every node, and a row for each node that's off.
+function nodesStrip(s) {
+  const list = s.vitals || [];
+  if (!list.length) return `<h2>NODES</h2><div class="nodes-line"><span class="unknown">no data</span></div>`;
+  const health = list.map(n => nodeHealth(n, s));
+  const off = list.filter((_, i) => health[i] !== "ok");
+  const top = (key, score) => list.filter(n => n[key] != null).reduce((a, n) => !a || score(n) > score(a) ? n : a, null);
+  const disk = top("disk", n => n.disk), hot = top("temp", n => n.temp / limits("temp", n)[2]);
+  const parts = [`<span class="${worst(health)}">${list.length - off.length}/${list.length} ok</span>`];
+  if (disk) parts.push(`<span class="${level("disk", disk.disk, disk).state}">disk max ${Math.round(disk.disk)}% ${esc(disk.node)}</span>`);
+  if (hot) parts.push(`<span class="${level("temp", hot.temp, hot).state}">hottest ${Math.round(hot.temp)}° ${esc(hot.node)}</span>`);
+  parts.push(`<span class="hint">5: every node</span>`);
+  const rows = off.map(n => `<div class="node"><span class="host">${esc(n.node)}</span>` + Object.keys(LEVELS).map(k => {
+    const lv = level(k, n[k], n), cls = `${lv.state}${k === "disk" ? " dsk" : ""}`;
+    return `<span class="k ${cls}">${LEVELS[k][0]}</span><span class="bar ${cls}">${segs(5, Math.ceil(lv.pct / 20))}</span><span class="v ${cls}">${reading(k, n)}</span>`;
+  }).join("") + `</div>`).join("");
+  return `<h2>NODES</h2><div class="nodes-line">${parts.join("")}</div>${rows}`;
+}
+// Button 5: a card per node, two columns: is it up, for how long, its load,
+// and every reading as a full meter with the level it warns at.
+function nodesPage(s) {
+  const list = s.vitals || [];
+  if (!list.length) return `<div class="note">no data</div>`;
+  return `<div class="node-cards${list.length > 6 ? " dense" : ""}">` + list.map(n => {
+    const r = readiness(n, s);
+    const meta = [r.text, n.uptime != null ? `up ${duration(n.uptime)}` : null,
+                  n.load != null ? `load ${Math.round(n.load)}%` : null].filter(Boolean).join(" · ");
     const rows = Object.keys(LEVELS).map(k => {
-      const lv = level(k, n[k]), cls = `${lv.state}${k === "disk" ? " dsk" : ""}`;
-      const v = n[k] === undefined || n[k] === null ? "--" : k === "temp" ? `${Math.round(n[k])}°` : `${Math.round(n[k])}%`;
-      return `<span class="k ${cls}">${LEVELS[k][0]}</span><span class="bar ${cls}">${segs(8, Math.ceil(lv.pct / 12.5))}</span><span class="v ${cls}">${v}</span>`;
+      const lv = level(k, n[k], n), cls = `${lv.state}${k === "disk" ? " dsk" : ""}`, warnAt = limits(k, n)[1];
+      return `<span class="k ${cls}">${LEVELS[k][0]}</span><span class="bar ${cls}">${segs(10, Math.ceil(lv.pct / 10))}</span>` +
+             `<span class="v ${cls}">${reading(k, n)}</span><span class="lim">warn ${warnAt}${k === "temp" ? "°" : "%"}</span>`;
     }).join("");
-    return `<div class="node"><div class="host">${esc(n.node)}</div>${rows}</div>`;
-  }).join("");
+    return `<div class="ncard ${nodeHealth(n, s)}"><div class="nhead"><span class="host">${esc(n.node)}</span>` +
+           `<span class="meta ${r.state}">${esc(meta)}</span></div><div class="nrows">${rows}</div></div>`;
+  }).join("") + `</div>`;
 }
 
 // The CRT's label and colour, as before.
@@ -689,6 +764,11 @@ function render(s) {
     // The frame follows each job's current state, not old history: a failure a
     // day ago that has passed since isn't red.
     setState("main-panel", s.recent ? (g.builds?.state || "unknown") : "unknown");
+  } else if (view === "nodes") {
+    const list = s.vitals || [];
+    document.getElementById("main-title").textContent = `NODES // ${list.length}`;
+    setHTML("main-list", nodesPage(s));
+    setState("main-panel", list.length ? worst(list.map(n => nodeHealth(n, s))) : "unknown");
   } else if (view === "cluster") {
     document.getElementById("main-title").textContent = "CLUSTER";
     // The same groups as lights.CLUSTER_GROUPS, whose worst state lights button 2.
@@ -699,7 +779,14 @@ function render(s) {
     setHTML("main-list", shippedTile(s, s.hidden_jobs || []));
     setState("main-panel", worst([g.builds?.state || "unknown", g.argocd?.state || "ok"]));
   }
-  setHTML("nodes-panel", nodes(s.vitals));
+  // The CRT's box changes when the nodes' page comes or goes: start its
+  // programs again below, so they measure the box they're in (a terminal
+  // started while hidden kept a too-small grid in the full screen).
+  if (document.body.classList.contains("nodes-full") !== (view === "nodes")) {
+    document.body.classList.toggle("nodes-full", view === "nodes");
+    matrix.stop(); matrixLog.stop();
+  }
+  setHTML("nodes-panel", nodesStrip(s));
   fitView(view);
 
   setCrtFull(!!s.crt_full);
@@ -708,7 +795,9 @@ function render(s) {
   const split = program.name === "activity" && !!s.crt?.activity_log;
   crt.className = `crt panel ${s.overall || "unknown"}${split ? " split" : ""}`;
   document.getElementById("crt-label").textContent = "> " + crtLabel(s);
-  if (s.mode !== "quiet") {
+  // Hidden under the nodes' page (and not on the full screen): nothing to draw.
+  const crtHidden = view === "nodes" && !crtFull;
+  if (s.mode !== "quiet" && !crtHidden) {
     matrix.start(matrixColour(s), program);
     if (split) matrixLog.start(matrixColour(s), s.crt.activity_log);
     else matrixLog.stop();

@@ -443,9 +443,10 @@ The board has three modes:
 | quiet | the quiet schedule (below), or put to sleep by the side button | off | off; only the side button does anything (below) |
 
 The six buttons are two rows of three. The top row picks Home (button 1),
-Cluster (2) and Night Shift (3); the bottom row's first picks Anomalies (4),
-the second puts the CRT on the whole screen (5), and the third is the check
-button (6, below). Since #173 (2026-11-16, after a week of presses: Builds was
+Cluster (2) and Night Shift (3); the bottom row picks Anomalies (4) and
+Nodes (5), and the third puts the CRT on the whole screen (6). Until #193
+(2026-11-29) button 5 was the CRT and button 6 the check button; the check is
+on the right side button now (below). Since #173 (2026-11-16, after a week of presses: Builds was
 pressed once) the recent-builds screen is off the buttons; its page code and
 `recent` in `/api/state` stay, unused, in case it's missed.
 
@@ -474,14 +475,23 @@ pressed once) the recent-builds screen is off the buttons; its page code and
   a TTL removes, and a `progress` (brick-games-scan's box art, from its
   Pushgateway series).
 - **Anomalies** is everything that isn't fine, worst first.
+- **Nodes** (#193) is every node over the whole screen, a card each, two
+  columns: whether it's Ready (a host outside the cluster says so), its
+  uptime and 1-minute load as % of its cores, and disk, CPU, memory and
+  temperature as full meters with the level each warns at. An x86 node's
+  temperature is its CPU package from coretemp, with its own limits (85/95 °C,
+  `temp_limits`; a Pi's are 70/80). Its button's colour is the worst reading
+  of any node. Home's NODES strip is one line: how many nodes are fine, the
+  fullest disk and the hottest node against its limits, with a row under it
+  only for a node with a reading that's off.
 
 Argo CD's checks come from its metrics in Prometheus (`argocd_checks`):
 how many apps are synced and healthy, each app that isn't (out of sync is
 "syncing" until it has lasted 15 minutes, then a failure; Degraded or Missing
 health fails; a failed last sync warns), and the last four syncs. wigle-sync's
 checks feed the Cluster screen (and its button's colour), the "uploading"
-lights and the CRT label. The joystick left/right steps through the views. Pressing button 6 (the bottom
-row's right-hand button, `KEY_X`) or the right side button (Enter, `KEY_ENTER`) twice within 1.5 seconds starts the `check-all` Jenkins job
+lights and the CRT label. The joystick left/right steps through the views. Pressing the right side
+button (Enter, `KEY_ENTER`) twice within 1.5 seconds starts the `check-all` Jenkins job
 (`scripts/smoke`, then `test-all`) through its webhook, with the webhook secret
 from `~/.config/brick-jenkins/secrets/webhook_secret`. One press only arms it
 (a white flash); the lights then answer blue (started) or amber (Jenkins

@@ -17,10 +17,13 @@ import structlog
 log = structlog.get_logger(__name__)
 
 NOT_FINE = ("fail", "warn", "unknown")
+# A Pi's temperature levels; an x86 node brings its own (temp_limits, checks.py).
 TEMP_WARN_C = 70  # the page's TMP warning level
-# A temperature warning clears only below this, so a degree either side of
-# TEMP_WARN_C can't flap it on and off.
-TEMP_CLEAR_C = 68
+TEMP_FAIL_C = 80  # and its failure level
+# A temperature warning clears only this far under its warning level, so a
+# degree either side of it can't flap it on and off.
+TEMP_HYSTERESIS_C = 2
+TEMP_CLEAR_C = TEMP_WARN_C - TEMP_HYSTERESIS_C
 DISK_WARN_PCT = 85  # and DSK's
 
 
@@ -29,7 +32,8 @@ def anomaly_keys(summary: dict, vitals: list[dict], host_state: dict, hostname: 
     keys = {f"{group}/{c['name']}" for group, g in (summary.get("groups") or {}).items()
             for c in g.get("checks", []) if c.get("state") in NOT_FINE}
     for n in vitals:
-        if n.get("temp_warn", (n.get("temp") or 0) >= TEMP_WARN_C):
+        warn, _clear = temp_limits(n)
+        if n.get("temp_warn", (n.get("temp") or 0) >= warn):
             keys.add(f"{n['node']}/temp")
         if (n.get("disk") or 0) >= DISK_WARN_PCT:
             keys.add(f"{n['node']}/disk")
@@ -40,10 +44,27 @@ def anomaly_keys(summary: dict, vitals: list[dict], host_state: dict, hostname: 
     return keys
 
 
+def temp_limits(vital: dict) -> tuple[float, float]:
+    """A node's temperature warning level and the level it clears below: its own
+    "temp_limits" (an x86 node, checks.py) or the Pi's TEMP_WARN_C/TEMP_CLEAR_C."""
+    if limits := vital.get("temp_limits"):
+        warn, _fail = limits
+        return warn, warn - TEMP_HYSTERESIS_C
+    return TEMP_WARN_C, TEMP_CLEAR_C
+
+
+def temp_fail(vital: dict) -> float:
+    """A node's temperature failure level: its own (temp_limits) or the Pi's."""
+    if limits := vital.get("temp_limits"):
+        _warn, fail = limits
+        return fail
+    return TEMP_FAIL_C
+
+
 class TempWarnings:
-    """Which nodes have a temperature warning: raised at TEMP_WARN_C, cleared
-    below TEMP_CLEAR_C. `mark` sets each vital's "temp_warn", which the page
-    and `anomaly_keys` read."""
+    """Which nodes have a temperature warning: raised at the node's warning
+    level, cleared below its clear level (temp_limits). `mark` sets each
+    vital's "temp_warn", which the page and `anomaly_keys` read."""
 
     def __init__(self) -> None:
         self.warm: set[str] = set()
@@ -51,9 +72,10 @@ class TempWarnings:
     def mark(self, vitals: list[dict]) -> None:
         for n in vitals:
             node, temp = n["node"], n.get("temp")
-            if temp is None or temp < TEMP_CLEAR_C:
+            warn, clear = temp_limits(n)
+            if temp is None or temp < clear:
                 self.warm.discard(node)
-            elif temp >= TEMP_WARN_C:
+            elif temp >= warn:
                 self.warm.add(node)
             n["temp_warn"] = node in self.warm
 
