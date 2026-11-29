@@ -506,6 +506,7 @@ X86_TEMP_LIMITS = (85, 95)
 
 def cluster_vitals(prom: Prometheus) -> list[dict]:
     """CPU %, memory %, CPU temperature and root disk % for each node_exporter host.
+
     A node whose temperature has its own limits says so in "temp_limits" (warn, fail)."""
     names = {m["instance"]: m.get("nodename", m["instance"]) for m, _ in prom.query(f"node_uname_info{{{NODES}}}")}
     nodes: dict[str, dict] = {}

@@ -34,11 +34,15 @@ CLUSTER_GROUPS = ("cluster", "argocd", "services", "wigle")
 NODE_LEVELS = {"disk": (85, 95), "cpu": (85, 95), "mem": (85, 95)}
 
 
+def _level(value: float, warn: float, fail: float) -> str:
+    return FAIL if value >= fail else WARN if value >= warn else OK
+
+
 def node_state(vital: dict) -> str:
     """One node's worst reading, by the page's levels and its own temperature limits."""
-    levels = {**NODE_LEVELS, "temp": (since.temp_limits(vital)[0], since.temp_fail(vital))}
-    states = [FAIL if v >= fail else WARN if v >= warn else OK
-              for key, (warn, fail) in levels.items() if (v := vital.get(key)) is not None]
+    warn, _clear = since.temp_limits(vital)  # (warn, clear): the fail level is temp_fail's
+    levels = {**NODE_LEVELS, "temp": (warn, since.temp_fail(vital))}
+    states = [_level(v, *limits) for key, limits in levels.items() if (v := vital.get(key)) is not None]
     return worst(states) if states else UNKNOWN
 
 

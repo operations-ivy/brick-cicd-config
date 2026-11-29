@@ -21,8 +21,7 @@ from . import board_metrics as bm
 from . import (check, checks, host, lamp, lights, logs, night_shift, notify, party, party_sound, shipped,
                side, since, units, web)
 from .board import ACTIVE, QUIET, Board
-from .config import (BUTTON_ACTIONS, BUTTON_KEYS, CRT_BUTTON, KEY_CHECK_SIDE, KEY_LAMP, KEY_LEFT,
-                     KEY_PARTY,
+from .config import (BUTTON_ACTIONS, BUTTON_KEYS, CRT_BUTTON, KEY_CHECK_SIDE, KEY_LAMP, KEY_LEFT, KEY_PARTY,
                      KEY_RIGHT, KEY_WAKE, VIEWS, Settings)
 from .hardware import Screen, watch_buttons
 
@@ -119,8 +118,7 @@ def poll(settings: Settings, status: Status, wake: threading.Event) -> None:
         time.sleep(settings.poll_seconds)
 
 
-NAMED_KEYS = {KEY_WAKE: "side", KEY_CHECK_SIDE: "check_side", KEY_LAMP: "lamp",
-              KEY_PARTY: "party",
+NAMED_KEYS = {KEY_WAKE: "side", KEY_CHECK_SIDE: "check_side", KEY_LAMP: "lamp", KEY_PARTY: "party",
               KEY_LEFT: "left", KEY_RIGHT: "right"}
 
 
