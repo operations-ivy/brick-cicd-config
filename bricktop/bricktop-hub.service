@@ -1,0 +1,21 @@
+# bricktop's NZXT Smart Device V2: the fan curve, the strip's colour, metrics
+# (brick-cicd-config bricktop/). On the host, not in k3s: cooling has to work
+# when the cluster doesn't. Installed by bricktop/install.sh.
+[Unit]
+Description=bricktop's NZXT hub: fan curve, strip colour, metrics
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/lib/bricktop-hub/bricktop_hub.py
+# A hub that stops answering ends the loop (fans left at 100%); start again,
+# which initializes the hub again.
+Restart=always
+RestartSec=5
+# Root for /dev/hidraw*; everything else read-only but the textfile directory.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/node-exporter-textfile
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

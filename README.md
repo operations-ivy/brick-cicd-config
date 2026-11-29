@@ -17,6 +17,7 @@ shows how that's going.
 | `brick9000` (Docker) | Caddy on ports 80 and 443: every app at `https://<name>.brick.nozdormu.cloud` | The front door for the whole homelab; the board stays reachable when the cluster is down |
 | `brick9000` (systemd timer) | `brick-mirror`: offline copies of the brick repos | Material for rebuilding the cluster, kept outside it |
 | cluster (`jenkins` namespace, on brick2000) | Jenkins: maintenance jobs, later builds and tests in agent pods | Nothing it does needs to work while the cluster is down; keeps compiling off brick9000 |
+| `bricktop` (host, a k3s worker) | `bricktop-hub`: the NZXT hub's fan curve, the HUE 2 strip's colour by the board's state, hub metrics | Cooling has to work when the cluster doesn't (boot, k3s down) |
 | `brick1982` (host) | 7" touchscreen: the neon panel (operations-ivy/brick-panel) or LCARS (operations-ivy/rpi_lcars); host tooling from here | Needs the screen; left the cluster 2026-10-14 to become a wall display |
 | `lidlesseye` (host) | The OctoCam (a Pi Zero W and its camera): MediaMTX streams it (`lidlesseye/`: RTSP :8554, WebRTC :8889, HLS :8888, metrics :9998) and node-exporter; `sh lidlesseye/install.sh` on the Pi sets it up (it asks for sudo). The cluster takes the snapshots (brick-k8s-config's `cameras/`) | The camera; a Zero W only encodes, in hardware |
 
@@ -1029,6 +1030,43 @@ To see what the panel shows from elsewhere:
 ```bash
 ssh zaphod@brick1982 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 grim -' > panel.png
 ```
+
+## bricktop (the amd64 worker): its NZXT hub
+
+bricktop is a k3s worker (brick-k8s-config), but its case hardware is driven
+from the host, by `bricktop/`. Install or update it on bricktop from a copy of
+the directory (sudo is passwordless there):
+
+```bash
+scp -r bricktop zaphod@192.168.1.165:/tmp/bricktop-install
+ssh zaphod@192.168.1.165 'sh /tmp/bricktop-install/install.sh; rm -rf /tmp/bricktop-install'
+```
+
+- **`bricktop-hub.service`** (root, for `/dev/hidraw*`) talks to the NZXT
+  Smart Device V2 through liquidctl. It initializes the hub at start, since
+  the hub only reports speeds after that, once per power-up.
+  - **Fans** (`fan2`, `fan3`: two DC fans; `fan1` is empty) follow the CPU
+    package temperature on `CURVE`, from 35% at 40 °C to 100% at 82 °C. The
+    duty goes up at once and comes down with 2 °C of hysteresis. It goes to
+    100% if the temperature can't be read, if a fan with a duty reads 0 rpm
+    for three polls, or when the service stops. A hub that stops answering
+    ends the loop, and systemd restarts it.
+  - **The strip** (`led1`: one HUE 2 LED Strip 300 mm) shows brick-status'
+    overall state, from `brick_status_overall_state` on
+    `prometheus.brick.nozdormu.cloud`: cyan ok, magenta active, amber warn,
+    red pulsing fail, dim white when Prometheus doesn't answer. It's set
+    again every 10 minutes (the hub forgets it on power loss).
+  - **Metrics:** `bricktop_hub_*` (each fan's rpm, duty and stall, the hub's
+    noise level, the CPU temperature, the target duty, the strip's state)
+    go to `/var/lib/node-exporter-textfile/bricktop_hub.prom`, which the
+    cluster's node-exporter reads.
+- **`nct6775`** is loaded at boot (`/etc/modules-load.d/nct6775.conf`) for
+  the board's NCT6798D, so node-exporter has the board's fan headers:
+  `node_hwmon_fan_rpm{chip="platform_nct6775_656"}`, with the AIO pump on
+  `fan5` (~2600 rpm) and the CPU fan header on `fan2`.
+- liquidctl and the service share one USB device: stop `bricktop-hub`
+  before running `liquidctl` by hand. The motherboard's ASUS Aura
+  controller (`0b05:18a3`) isn't liquidctl's, and is left alone.
 
 ## Metrics
 
