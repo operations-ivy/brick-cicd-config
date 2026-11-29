@@ -23,6 +23,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Iterable
 from pathlib import Path
 
 PROMETHEUS = os.environ.get("PROMETHEUS_URL", "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090")
@@ -51,13 +52,13 @@ def describe(until: float, now: float) -> str:
     return f"until {time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(until))} ({round((until - now) / 3600, 1)} h)"
 
 
-def choices(nodes: list[str], hosts: list[str], in_maintenance: list[str], watched: list[str] = ()) -> list[str]:
+def choices(nodes: list[str], hosts: list[str], in_maintenance: list[str], watched: Iterable[str] = ()) -> list[str]:
     """The node dropdown: every brick seen in the last SEEN, online or off (the user,
     2026-11-05: a node being moved is off and still needs a window), every host
     with its own scrape job (`watched`, whatever its name), plus any in
     maintenance, never brick420. Bricks first in number order, then the others."""
     bricks = {n for n in set(nodes) | set(hosts) if n.startswith("brick")}
-    others = {w.split(":")[0] for w in watched} | set(in_maintenance)
+    others = {w.partition(":")[0] for w in watched} | set(in_maintenance)
     names = {n for n in bricks | others if HOSTNAME.match(n)} - NEVER_LISTED
     return sorted(names, key=lambda n: (not n.startswith("brick"), len(n), n))
 
