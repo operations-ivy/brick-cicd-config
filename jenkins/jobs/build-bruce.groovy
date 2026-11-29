@@ -20,6 +20,10 @@ pipeline {
 apiVersion: v1
 kind: Pod
 spec:
+  # brick2000, as before 2026-11-29 (values.yaml, agent): its toolchain is
+  # downloaded per architecture and hasn't been tried on bricktop.
+  nodeSelector:
+    chuck.io/storage-node: "true"
   containers:
     - name: build
       image: python:3.13-bookworm@sha256:cc55e4ded9c95f6ce2133b3d096db43f214d280c2a8af65d83e246c8fa7d168c

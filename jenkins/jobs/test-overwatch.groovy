@@ -10,6 +10,16 @@ pipeline {
 apiVersion: v1
 kind: Pod
 spec:
+  # On bricktop (the amd64 i9) when it can, else brick2000 (values.yaml, agent).
+  tolerations:
+    - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference: {matchExpressions: [{key: kubernetes.io/arch, operator: In, values: [amd64]}]}
+        - weight: 50
+          preference: {matchExpressions: [{key: chuck.io/storage-node, operator: In, values: ["true"]}]}
   containers:
     - name: python
       image: python:3.11-slim-bookworm@sha256:a36c24f9cbdf4fd0f52d67f0823eeac19c2028c637cecc392d97f980d4fec56b

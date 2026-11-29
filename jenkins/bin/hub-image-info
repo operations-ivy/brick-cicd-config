@@ -59,6 +59,17 @@ def newest_tag(repo: str) -> str | None:
     return tags[0] if tags else None
 
 
+def index_platforms(index: dict) -> str:
+    """An index's platforms as BuildKit's list ("linux/amd64,linux/arm64"), in
+    its own order, leaving out attestations ("unknown/unknown")."""
+    found = []
+    for m in index.get("manifests", []):
+        platform = m.get("platform") or {}
+        if platform.get("os") not in (None, "unknown"):
+            found.append(f"{platform['os']}/{platform.get('architecture')}")
+    return ",".join(found)
+
+
 def emit(info: dict, kv: bool) -> None:
     if kv:
         print("\n".join(f"{k}={'' if v is None else str(v).lower() if isinstance(v, bool) else v}"
@@ -87,12 +98,16 @@ def main() -> int:
             return 3
         raise
     digest = headers["Docker-Content-Digest"]
-    if manifest.get("mediaType") in INDEXES:  # an index: the arm64 image's own manifest has the config
-        arm64 = next(m for m in manifest["manifests"] if m.get("platform", {}).get("architecture") == "arm64")
+    index = manifest if manifest.get("mediaType") in INDEXES else None
+    if index:  # the arm64 image's own manifest has the config
+        arm64 = next(m for m in index["manifests"] if (m.get("platform") or {}).get("architecture") == "arm64")
         _, manifest = get(f"{registry}/manifests/{arm64['digest']}", {**auth, "Accept": ACCEPT})
     _, config = get(f"{registry}/blobs/{manifest['config']['digest']}", auth)
+    # What it was built for: an index's platforms, or a single image's own.
+    platforms = (index_platforms(index) if index
+                 else f"{config.get('os', 'linux')}/{config.get('architecture', 'arm64')}")
     labels = (config.get("config") or {}).get("Labels") or {}
-    emit({"image": repo, "tag": tag, "exists": True, "digest": digest,
+    emit({"image": repo, "tag": tag, "exists": True, "digest": digest, "platforms": platforms,
           "revision": labels.get("org.opencontainers.image.revision"),
           "source": labels.get("org.opencontainers.image.source")}, kv)
     return 0
