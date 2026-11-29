@@ -18,13 +18,14 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import signal
 import sys
 import time
 import urllib.parse
 import urllib.request
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -93,7 +94,7 @@ def cpu_temp(hwmon: Path = HWMON) -> float:
             continue
         for label in sorted(chip.glob("temp*_label")):
             if label.read_text().strip() == "Package id 0":
-                return int(label.with_name(label.name.replace("_label", "_input")).read_text()) / 1000
+                return int((chip / label.name.replace("_label", "_input")).read_text()) / 1000
     raise RuntimeError("no coretemp 'Package id 0' sensor")
 
 
@@ -116,7 +117,10 @@ def parse_status(status: Iterable[tuple[str, object, str]]) -> Reading:
         words = key.split()
         if words[:1] == ["Fan"] and len(words) == 3 and words[2] in ("speed", "duty"):
             fan = reading.fans.setdefault(f"fan{words[1]}", Fan())
-            setattr(fan, "rpm" if words[2] == "speed" else "duty", int(value or 0))
+            if words[2] == "speed":
+                fan.rpm = int(value or 0)
+            else:
+                fan.duty = int(value or 0)
         elif key == "Noise level":
             reading.noise = float(value)
     return reading
@@ -188,13 +192,19 @@ def write_atomically(path: Path, text: str) -> None:
 class Hub:
     """The loop's state, around anything with liquidctl's SmartDevice2 methods."""
 
-    def __init__(self, device, temp=cpu_temp, state=board_state, clock=time.monotonic, wall=time.time,
+    def __init__(self, device, temp: Callable[[], float] = cpu_temp, state: Callable[[], str] = board_state,
+                 clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time,
                  textfile: Path = TEXTFILE):
-        self.device, self.temp, self.state, self.clock, self.wall = device, temp, state, clock, wall
+        self.device = device
+        self.temp = temp
+        self.state = state
+        self.clock = clock
+        self.wall = wall
         self.textfile = textfile
         self.duty: int | None = None
         self.light: str | None = None
-        self.light_at = self.light_set_at = -float("inf")
+        self.light_at = -math.inf  # when the board's state was last asked for
+        self.light_set_at = -math.inf  # when the strip was last set
         self.stalls = StallWatch()
 
     def set_fans(self, duty: int) -> None:
@@ -251,7 +261,7 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stdout)
     dev = find_device()
 
-    def stop(signum, _frame):
+    def stop(_signum, _frame):
         raise SystemExit(0)
 
     signal.signal(signal.SIGTERM, stop)

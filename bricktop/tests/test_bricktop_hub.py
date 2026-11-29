@@ -82,12 +82,18 @@ class Status(unittest.TestCase):
 
     def test_a_stall_counts_after_three_polls(self):
         watch = hub.StallWatch()
-        stalled = [(("Fan 2 duty", 50, "%"), ("Fan 2 speed", 0, "rpm"), ("Fan 3 duty", 50, "%"),
-                    ("Fan 3 speed", 1000, "rpm"))]
-        self.assertEqual(watch.update(hub.parse_status(stalled[0])), [])
-        self.assertEqual(watch.update(hub.parse_status(stalled[0])), [])
-        self.assertEqual(watch.update(hub.parse_status(stalled[0])), ["fan2"])
+        stalled = hub.parse_status([("Fan 2 duty", 50, "%"), ("Fan 2 speed", 0, "rpm"),
+                                    ("Fan 3 duty", 50, "%"), ("Fan 3 speed", 1000, "rpm")])
+        self.assertEqual(watch.update(stalled), [])
+        self.assertEqual(watch.update(stalled), [])
+        self.assertEqual(watch.update(stalled), ["fan2"])
         self.assertEqual(watch.update(hub.parse_status(STATUS)), [])  # spinning again: cleared
+
+
+class Numbers(unittest.TestCase):
+    def test_numbers_keep_their_precision(self):
+        self.assertEqual(hub.number(1795920123.5), "1795920123.500")
+        self.assertEqual(hub.number(56.0), "56")
 
 
 class BoardState(unittest.TestCase):
@@ -131,10 +137,6 @@ class Loop(unittest.TestCase):
         self.assertIn("bricktop_hub_target_duty_percent 35", text)
         self.assertTrue(text.endswith("\n"))
         self.assertIn("bricktop_hub_last_update_timestamp_seconds 1000\n", text)
-
-    def test_numbers_keep_their_precision(self):
-        self.assertEqual(hub.number(1795920123.5), "1795920123.500")
-        self.assertEqual(hub.number(56.0), "56")
 
     def test_unreadable_temperature_is_full_speed(self):
         def broken():
