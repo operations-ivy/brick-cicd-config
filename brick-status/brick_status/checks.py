@@ -492,6 +492,10 @@ VITALS_QUERIES = {
     "temp": f'max by (instance) (node_thermal_zone_temp{{{NODES},type="cpu-thermal"}})',
     "disk": f'100 * (1 - node_filesystem_avail_bytes{{{NODES},mountpoint="/"}}'
             f' / node_filesystem_size_bytes{{{NODES},mountpoint="/"}})',
+    # For the nodes' page (button 5): the 1-minute load as % of the cores, and uptime.
+    "load": f'100 * max by (instance) (node_load1{{{NODES}}})'
+            f' / count by (instance) (node_cpu_seconds_total{{{NODES},mode="idle"}})',
+    "uptime": f"time() - max by (instance) (node_boot_time_seconds{{{NODES}}})",
 }
 # An x86 node (bricktop) has no Pi "cpu-thermal" zone: its CPU package comes
 # from coretemp, with its own warn/fail limits (an i9 runs hotter than a Pi;

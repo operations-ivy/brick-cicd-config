@@ -14,16 +14,18 @@ DEFAULT_QUIET = ("00:00-06:00; 2026-10-09: Mon 00:01-Mon 16:00, Tue 00:00-Tue 16
 # The board's screens (the redesign, brick-cicd-config#45; #173): home (everything on
 # one screen, with what shipped lately), the cluster's lists (wigle-sync's checks
 # among them), the night shift (scheduled work: CronJobs and Jenkins' timers),
-# and the anomalies. The recent builds ("builds") left the buttons in #173, used
-# once in a week; its page code and data stay, unused, in case it comes back.
-VIEWS = ["overview", "cluster", "nightshift", "anomalies"]
+# the anomalies, and every node's health over the whole screen (#193). The
+# recent builds ("builds") left the buttons in #173, used once in a week; its
+# page code and data stay, unused, in case it comes back.
+VIEWS = ["overview", "cluster", "nightshift", "anomalies", "nodes"]
 # What the six front-panel buttons do, in BUTTON_KEYS order: the top row picks
-# a screen, and the first of the bottom row the anomalies' own page (the user,
-# 2026-11-07). The fifth enlarges the CRT to the whole screen and back
-# (CRT_BUTTON; the user, 2026-11-09). The sixth is the check button (KEY_CHECK).
+# a screen, the bottom row the anomalies' own page (the user, 2026-11-07) and
+# the nodes' (button 5, the user, 2026-11-29). The sixth enlarges the CRT to the
+# whole screen and back (CRT_BUTTON; button 5 from 2026-11-09 until the nodes
+# took it; the check button moved off to the side, KEY_CHECK_SIDE).
 # Shorter than BUTTON_KEYS: the rest do other things.
 BUTTON_ACTIONS = list(VIEWS)
-CRT_BUTTON = 4  # BUTTON_KEYS index: the CRT full screen and back
+CRT_BUTTON = 5  # BUTTON_KEYS index: the CRT full screen and back
 
 # Linux key codes the picade overlay's gpio_keys device sends for the six
 # front-panel buttons (two rows of three), top row left to right, then the
@@ -34,12 +36,9 @@ KEY_RIGHT = 106
 # The button on the cabinet's left side (KEY_ESC): sleep and wake
 # (board.Board.side_button). Checked on the hardware.
 KEY_WAKE = 1
-# The bottom row's right-hand button (button 6, KEY_X): pressed twice, it
-# starts Jenkins' check-all job (check.py). It was 1UP's until 2026-11-08,
-# when 1UP became the party button (the user).
-KEY_CHECK = 45
-# The button on the cabinet's right side (ENT, KEY_ENTER): the check button
-# too, pressed twice (the user, 2026-11-12). No game uses it.
+# The button on the cabinet's right side (ENT, KEY_ENTER): pressed twice, it
+# starts Jenkins' check-all job (check.py; the user, 2026-11-12). No game uses
+# it. Button 6 was the check button too until the CRT took it (2026-11-29).
 KEY_CHECK_SIDE = 28
 # The cabinet's front-right button (1UP, KEY_O): ten seconds of light show on
 # the buttons, the screen and the lamp (party.py, #152). Checked on the hardware.

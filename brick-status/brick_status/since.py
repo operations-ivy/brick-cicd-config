@@ -40,6 +40,16 @@ def anomaly_keys(summary: dict, vitals: list[dict], host_state: dict, hostname: 
     return keys
 
 
+TEMP_FAIL_C = 80  # the page's TMP failure level for a Pi
+
+
+def temp_fail(vital: dict) -> float:
+    """A node's temperature failure level: its own (temp_limits) or the Pi's."""
+    if limits := vital.get("temp_limits"):
+        return limits[1]
+    return TEMP_FAIL_C
+
+
 def temp_limits(vital: dict) -> tuple[float, float]:
     """A node's temperature warning level and the level it clears below: its own
     "temp_limits" (an x86 node, checks.py) or the Pi's TEMP_WARN_C/TEMP_CLEAR_C."""

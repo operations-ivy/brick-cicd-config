@@ -870,14 +870,12 @@ class MetricsTest(unittest.TestCase):
 
     def test_button_names(self):
         from brick_status.config import BUTTON_KEYS, KEY_LEFT, KEY_WAKE
-        # The sixth is the check button (since 2026-11-08), named for that.
+        # #193: button 5 is the nodes' page, button 6 the CRT; the check is on ENT only.
         self.assertEqual([button_name(k) for k in BUTTON_KEYS],
-                         ["overview", "cluster", "nightshift", "anomalies", "crt", "check"])
+                         ["overview", "cluster", "nightshift", "anomalies", "nodes", "crt"])
         # #173: button 2 is the cluster screen, button 3 the night shift; the recent builds left.
-        self.assertEqual(VIEWS, ["overview", "cluster", "nightshift", "anomalies"])
+        self.assertEqual(VIEWS, ["overview", "cluster", "nightshift", "anomalies", "nodes"])
         self.assertEqual(button_name(KEY_WAKE), "side")
-        from brick_status.config import KEY_CHECK
-        self.assertEqual(button_name(KEY_CHECK), "check")
         from brick_status.config import KEY_CHECK_SIDE
         self.assertEqual(button_name(KEY_CHECK_SIDE), "check_side")
         self.assertEqual(button_name(KEY_LEFT), "left")
@@ -888,12 +886,27 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(button_name(999), "other")
 
     def test_the_check_and_party_buttons(self):
-        from brick_status.config import BUTTON_KEYS, KEY_CHECK, KEY_CHECK_SIDE, KEY_LAMP, KEY_PARTY, KEY_WAKE
-        self.assertEqual(KEY_CHECK, BUTTON_KEYS[5])  # the bottom row's right-hand button
+        from brick_status.config import BUTTON_KEYS, CRT_BUTTON, KEY_CHECK_SIDE, KEY_LAMP, KEY_PARTY, KEY_WAKE
+        self.assertEqual(CRT_BUTTON, 5)  # the bottom row's right-hand button (#193)
         self.assertEqual(KEY_PARTY, 24)  # 1UP, KEY_O
         self.assertEqual(KEY_CHECK_SIDE, 28)  # the right side, ENT, KEY_ENTER
-        self.assertNotIn(KEY_CHECK_SIDE, BUTTON_KEYS)
-        self.assertEqual(len({KEY_CHECK, KEY_CHECK_SIDE, KEY_LAMP, KEY_PARTY, KEY_WAKE}), 5)
+        for key in (KEY_CHECK_SIDE, KEY_LAMP, KEY_PARTY, KEY_WAKE):
+            self.assertNotIn(key, BUTTON_KEYS)
+        self.assertEqual(len({KEY_CHECK_SIDE, KEY_LAMP, KEY_PARTY, KEY_WAKE}), 4)
+
+    def test_the_nodes_button_lights_by_the_worst_reading(self):
+        from brick_status import lights
+        ok = {"node": "brick420", "disk": 39, "cpu": 4, "mem": 25, "temp": 47}
+        self.assertEqual(lights.node_state(ok), "ok")
+        self.assertEqual(lights.node_state({**ok, "disk": 90}), "warn")
+        self.assertEqual(lights.node_state({**ok, "temp": 81}), "fail")  # a Pi past 80 °C
+        x86 = {"node": "bricktop", "disk": 6, "temp": 81, "temp_limits": [85, 95]}
+        self.assertEqual(lights.node_state(x86), "ok")  # fine for an i9
+        self.assertEqual(lights.node_state({**x86, "temp": 96}), "fail")
+        self.assertEqual(lights.node_state({"node": "x"}), "unknown")
+        states = lights.view_states({"groups": {}, "vitals": [ok, {**ok, "node": "b", "mem": 88}]})
+        self.assertEqual(states["nodes"], "warn")
+        self.assertEqual(lights.view_states({"groups": {}})["nodes"], "unknown")
 
     def test_http_paths_are_bounded(self):
         self.assertEqual(board_metrics.http_path("/static/vendor/xterm.js"), "/static/")
