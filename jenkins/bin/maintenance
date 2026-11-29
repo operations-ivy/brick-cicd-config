@@ -18,10 +18,12 @@ window ends on time even if Jenkins is down; `refresh` deletes expired ones.
 import json
 import math
 import os
+import re
 import sys
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Iterable
 from pathlib import Path
 
 PROMETHEUS = os.environ.get("PROMETHEUS_URL", "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090")
@@ -29,6 +31,11 @@ PUSHGATEWAY = os.environ.get("PUSHGATEWAY_URL", "http://pushgateway-prometheus-p
 METRIC = "brick_maintenance_until_seconds"
 SEEN = "7d"  # a brick monitoring saw this recently is listed, online or not (one being moved is off)
 NEVER_LISTED = {"brick420"}  # the control plane: not a maintenance-window node (the user)
+# Hosts outside the cluster that Prometheus scrapes with a static "<host>-node"
+# job (kube-prometheus-stack values): brick9000, brick1982, lidlesseye. They
+# can have a window even when their name isn't a brick's (lidlesseye, 2026-11-29).
+WATCHED = 'up{job=~".+-node"}'
+HOSTNAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 DURATIONS = {"1h": 3600, "4h": 4 * 3600, "12h": 12 * 3600, "24h": 24 * 3600, "indefinite": math.inf}
 CHANGED = 10  # refresh's exit code when the choices changed (the job re-seeds then)
 
@@ -45,12 +52,15 @@ def describe(until: float, now: float) -> str:
     return f"until {time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(until))} ({round((until - now) / 3600, 1)} h)"
 
 
-def choices(nodes: list[str], hosts: list[str], in_maintenance: list[str]) -> list[str]:
+def choices(nodes: list[str], hosts: list[str], in_maintenance: list[str], watched: Iterable[str] = ()) -> list[str]:
     """The node dropdown: every brick seen in the last SEEN, online or off (the user,
-    2026-11-05: a node being moved is off and still needs a window), plus any in
-    maintenance, never brick420, in number order."""
-    names = (set(nodes) | set(hosts) | set(in_maintenance)) - NEVER_LISTED
-    return sorted((n for n in names if n.startswith("brick")), key=lambda n: (len(n), n))
+    2026-11-05: a node being moved is off and still needs a window), every host
+    with its own scrape job (`watched`, whatever its name), plus any in
+    maintenance, never brick420. Bricks first in number order, then the others."""
+    bricks = {n for n in set(nodes) | set(hosts) if n.startswith("brick")}
+    others = {w.partition(":")[0] for w in watched} | set(in_maintenance)
+    names = {n for n in bricks | others if HOSTNAME.match(n)} - NEVER_LISTED
+    return sorted(names, key=lambda n: (not n.startswith("brick"), len(n), n))
 
 
 def active(windows: dict[str, float], now: float) -> dict[str, float]:
@@ -89,16 +99,17 @@ def seen_labels(selector: str, label: str) -> list[str]:
     return [m.get(label, "") for m, _ in query(f"max by ({label}) (max_over_time({selector}[{SEEN}]))")]
 
 
-def seen() -> tuple[list[str], list[str]]:
-    """Cluster nodes and hosts seen lately."""
-    return seen_labels('kube_node_status_condition{condition="Ready"}', "node"), seen_labels("node_uname_info", "nodename")
+def seen() -> tuple[list[str], list[str], list[str]]:
+    """Cluster nodes, hosts and the static scrape jobs' hosts seen lately."""
+    return (seen_labels('kube_node_status_condition{condition="Ready"}', "node"),
+            seen_labels("node_uname_info", "nodename"), seen_labels(WATCHED, "instance"))
 
 
 def window() -> None:
     node, duration = os.environ.get("NODE", "").strip(), os.environ.get("DURATION", "").strip()
     end = os.environ.get("END", "false") == "true"
-    if not node or node in NEVER_LISTED or not node.startswith("brick"):
-        raise SystemExit(f"maintenance: NODE must be a brick other than brick420, not {node!r}")
+    if not HOSTNAME.match(node) or node in NEVER_LISTED:
+        raise SystemExit(f"maintenance: NODE must be a host name other than brick420, not {node!r}")
     if end:
         delete(node)
         print(f"{node}: out of maintenance; alerts and caution colours are back")
@@ -124,8 +135,8 @@ def refresh(path: Path) -> int:
         if until <= now:
             delete(node)
             print(f"{node}: its window ended; removed")
-    nodes, hosts = seen()
-    listed = choices(nodes, hosts, list(active(current, now)))
+    nodes, hosts, watched = seen()
+    listed = choices(nodes, hosts, list(active(current, now)), watched)
     if not write_if_changed(path, "\n".join(listed) + "\n"):
         return 0
     print("node choices:", ", ".join(listed))
