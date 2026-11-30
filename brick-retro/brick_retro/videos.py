@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import urllib.request
+from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 
 from .store import Store
@@ -52,20 +53,24 @@ def entry(path: str) -> tuple[str, str] | None:
     return None
 
 
+def films(manifest: dict) -> Iterator[tuple[dict, tuple[str, str]]]:
+    """The manifest's files that go in a playlist, each with (playlist, label):
+    one filter for the store and the playlists, so they can't drift apart."""
+    for f in manifest.get("files", []):
+        if f.get("share") == "movies" and (where := entry(f["path"])):
+            yield f, where
+
+
 def wanted(manifest: dict) -> dict[str, int]:
-    """The manifest's films and episodes that go in a playlist: {path: bytes}."""
-    return {f["path"]: f["bytes"] for f in manifest.get("files", [])
-            if f.get("share") == "movies" and entry(f["path"])}
+    """The films and episodes to stock: {path: bytes}."""
+    return {f["path"]: f["bytes"] for f, _ in films(manifest)}
 
 
 def playlists(manifest: dict, root: Path) -> dict[str, dict]:
     """RetroArch's playlist documents, by name, for the manifest's movies share
     files, at their paths under root (the store)."""
     items: dict[str, list[dict]] = {name: [] for name in PLAYLISTS}
-    for f in sorted(manifest.get("files", []), key=lambda f: f["path"].casefold()):
-        if f.get("share") != "movies" or not (where := entry(f["path"])):
-            continue
-        name, label = where
+    for f, (name, label) in sorted(films(manifest), key=lambda fw: fw[0]["path"].casefold()):
         items[name].append(
             {
                 "path": str(root / f["path"]),
@@ -107,7 +112,7 @@ def write(docs: dict[str, dict], playlist_dir: Path) -> dict[str, int]:
     return counts
 
 
-def sync(url: str, store: Store, playlist_dir: Path, fetch_fn=fetch) -> dict[str, int]:
+def sync(url: str, store: Store, playlist_dir: Path, fetch_fn: Callable[[str], dict] = fetch) -> dict[str, int]:
     """Fetch brick9000's list from presto, stock the store to match and rewrite
     the playlists. If the fetch raises, nothing changes: the old playlists stay."""
     manifest = fetch_fn(url)

@@ -19,8 +19,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import time
 from pathlib import Path
+from typing import Any
 
 PLACEHOLDER = ".downloading.mp4"  # in the store's root; every placeholder links to it
 PART = ".part"  # a download in progress: <film>.mp4.part beside it
@@ -44,7 +46,7 @@ class Store:
 
     def is_placeholder(self, path: Path) -> bool:
         try:
-            return os.path.samefile(path, self.placeholder)
+            return path.samefile(self.placeholder)
         except OSError:
             return False
 
@@ -55,8 +57,8 @@ class Store:
             st = path.stat()
         except OSError:
             return False
-        return path.is_file() and st.st_nlink == 1 and not path.name.endswith(PART) \
-            and path != self.placeholder
+        return (stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+                and not path.name.endswith(PART) and path != self.placeholder)
 
     def to_placeholder(self, path: Path) -> None:
         tmp = path.with_name(path.name + ".link")
@@ -99,9 +101,9 @@ class Store:
                 and not p.name.startswith(PLACEHOLDER)]
 
     def _prune_dirs(self) -> None:
-        for d in sorted((p for p in self.root.rglob("*") if p.is_dir()), key=lambda p: -len(p.parts)):
-            if not any(d.iterdir()):
-                d.rmdir()
+        for d, _, _ in os.walk(self.root, topdown=False):  # children first
+            if (path := Path(d)) != self.root and not any(path.iterdir()):
+                path.rmdir()
 
     def wanted(self) -> dict[str, int]:
         return self._read("wanted")
@@ -151,13 +153,15 @@ class Store:
     def _file(self, key: str) -> Path:
         return self.state_dir / f"videos-{key}.json"
 
-    def _read(self, key: str) -> dict:
+    def _read(self, key: str) -> dict[str, Any]:
         try:
             return json.loads(self._file(key).read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            # Missing (the first run) or unreadable: start empty. The list is
+            # rewritten every 15 minutes; losing plays only shortens a stay.
             return {}
 
-    def _write(self, key: str, value: dict) -> None:
+    def _write(self, key: str, value: dict[str, Any]) -> None:
         path = self._file(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")

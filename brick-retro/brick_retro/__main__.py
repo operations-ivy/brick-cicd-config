@@ -15,6 +15,7 @@ Picking a film or episode that isn't on the SD card yet shows a Downloading
 screen with its progress, and plays it when it has arrived (store.py, fetch.py).
 """
 
+import contextlib
 import http.client
 import os
 import select
@@ -23,6 +24,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import structlog
@@ -85,12 +87,13 @@ def retroarch_command(shader: str = SHADER) -> list[str]:
 
 
 def start_retroarch(content: Path | None = None) -> None:
-    log.info("starting RetroArch", content=str(content) if content else None)
+    log.info("starting RetroArch", content=str(content) if content is not None else None)
     rm.LAUNCHES.inc()
+    cmd = retroarch_command()
+    if content is not None:
+        cmd.append(str(content))  # a film plays in RetroArch's built-in player straight away
     # Its own session: restarting brick-retro (a deploy) leaves a game alone.
-    # A film given as content plays in RetroArch's built-in player straight away.
-    subprocess.Popen(retroarch_command() + ([str(content)] if content else []), start_new_session=True,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def restart_retroarch(content: Path) -> None:
@@ -105,13 +108,11 @@ def restart_retroarch(content: Path) -> None:
     start_retroarch(content)
 
 
-def retroarch_command_send(command: str, port: int = COMMAND_PORT) -> None:
-    """One of RetroArch's network commands (UDP, best effort: it may be starting)."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        try:
-            s.sendto(command.encode(), ("127.0.0.1", port))
-        except OSError:
-            pass
+def send_retroarch_command(command: str, port: int = COMMAND_PORT) -> None:
+    """One of RetroArch's network commands, over UDP. Best effort: RetroArch
+    may be starting or gone, and a lost progress message doesn't matter."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s, contextlib.suppress(OSError):
+        s.sendto(command.encode(), ("127.0.0.1", port))
 
 
 def retroarch_pids() -> list[str]:
@@ -192,8 +193,9 @@ class Videos:
     Downloading screen lets the download finish without playing it. Playing a
     copy keeps it on the card (store.py evicts after a week unplayed)."""
 
-    def __init__(self, store: Store, mount: Path, opened=None, send=retroarch_command_send,
-                 play=restart_retroarch, reserve: int = VIDEO_RESERVE):
+    def __init__(self, store: Store, mount: Path, opened: Callable[[], list[Path]] | None = None,
+                 send: Callable[[str], None] = send_retroarch_command,
+                 play: Callable[[Path], None] = restart_retroarch, reserve: int = VIDEO_RESERVE):
         self.store, self.mount, self.reserve = store, mount, reserve
         self.opened = opened or (lambda: retroarch_open(store.root))
         self.send, self.play = send, play
@@ -207,45 +209,54 @@ class Videos:
 
     def tick(self, now: float) -> None:
         opened = self.opened()
+        self._note_played(opened, now)
+        asked = next((p for p in opened if self.store.is_placeholder(p)), None)
+        asked_rel = self.store.rel(asked) if asked is not None else None
+        if asked is not None:
+            self._ask(asked_rel, asked, now)
+        self._advance(asked_rel, now)
+
+    def _say(self, message: str, now: float, every: float) -> None:
+        """A message over the picture, at most once every `every` seconds."""
+        if now - self.told_at >= every:
+            self.send(f"SHOW_MSG {message}")
+            self.told_at = now
+
+    def _note_played(self, opened: list[Path], now: float) -> None:
         for path in opened:
             if self.store.is_copy(path):
                 rel = self.store.rel(path)
                 if now - self.noted.get(rel, 0) >= 60:
                     self.store.played(rel, now)
                     self.noted[rel] = now
-        asked = next((p for p in opened if self.store.is_placeholder(p)), None)
-        if asked is not None:
-            self._ask(self.store.rel(asked), asked, now)
-        if self.download is None:
-            return
-        self.download.tick(now)
+
+    def _advance(self, asked_rel: str | None, now: float) -> None:
         d = self.download
-        if d.done:
-            self.download = None
-            log.info("video downloaded", video=d.rel, retries=d.retries)
-            rm.VIDEO_DOWNLOADS.inc()
-            self.store.played(d.rel, now)
-            if asked is not None and self.store.rel(asked) == d.rel:
-                self.play(d.dst)  # still on its Downloading screen: play it
-            else:
-                self.send(f"SHOW_MSG {self.label(d.rel)} is here")
-        elif asked is not None and now - self.told_at >= 2:
-            self.send(f"SHOW_MSG {d.status(self.label(d.rel), now)}")
-            self.told_at = now
+        if d is None:
+            return
+        d.tick(now)
+        if not d.done:
+            if asked_rel == d.rel:
+                self._say(d.status(self.label(d.rel), now), now, 2)
+            return
+        self.download = None
+        log.info("video downloaded", video=d.rel, retries=d.retries)
+        rm.VIDEO_DOWNLOADS.inc()
+        self.store.played(d.rel, now)
+        if asked_rel == d.rel:
+            self.play(d.dst)  # still on its Downloading screen: play it
+        else:
+            self.send(f"SHOW_MSG {self.label(d.rel)} is here")
 
     def _ask(self, rel: str, path: Path, now: float) -> None:
         if self.download is not None and self.download.rel == rel:
             return
         size = self.store.wanted().get(rel)
         if size is None:
-            if now - self.told_at >= 5:
-                self.send("SHOW_MSG Not on brick9000's list any more")
-                self.told_at = now
+            self._say("Not on brick9000's list any more", now, 5)
             return
         if not self.store.make_room(size, self.reserve, keep=rel):
-            if now - self.told_at >= 5:
-                self.send("SHOW_MSG Not enough room on the SD card for this one")
-                self.told_at = now
+            self._say("Not enough room on the SD card for this one", now, 5)
             return
         if self.download is not None:
             self.download.kill()  # another film was picked: its .part waits for next time

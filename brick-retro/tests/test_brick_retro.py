@@ -798,14 +798,12 @@ class StoreTests(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         d = Path(self.tmp.name)
         self.clip = d / "clip.mp4"
         self.clip.write_bytes(b"downloading")
         self.store = store.Store(d / "videos", d / "state", self.clip)
         self.root = self.store.root
-
-    def tearDown(self):
-        self.tmp.cleanup()
 
     def copy(self, rel: str, data: bytes = b"film!") -> Path:
         path = self.root / rel
@@ -858,8 +856,7 @@ class StoreTests(unittest.TestCase):
             self.copy(f"480p/movies/{rel}.mp4")
             self.store.played(f"480p/movies/{rel}.mp4", now=when)
         free = iter([0, 0, 100])  # short twice, then enough
-        usage = lambda path: mock.Mock(free=next(free))
-        with mock.patch.object(store.shutil, "disk_usage", side_effect=usage):
+        with mock.patch.object(store.shutil, "disk_usage", side_effect=lambda path: mock.Mock(free=next(free))):
             self.assertTrue(self.store.make_room(50, 10, keep="480p/movies/C.mp4"))
         # B (played longest ago) went, then A; C was kept as asked.
         self.assertTrue(self.store.is_placeholder(self.root / "480p/movies/B.mp4"))
@@ -942,6 +939,7 @@ class DownloadToPlayTests(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         d = Path(self.tmp.name)
         clip = d / "clip.mp4"
         clip.write_bytes(b"downloading")
@@ -961,34 +959,29 @@ class DownloadToPlayTests(unittest.TestCase):
             self.children.append(child)
             return child
 
-        self.spawn = spawn
-
-    def tearDown(self):
-        self.tmp.cleanup()
+        patcher = mock.patch.object(fetch.Download, "_spawn", spawn)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tick(self, now, arrive=b""):
-        if self.films.download is not None:
-            self.films.download.spawn = lambda: self.spawn(self.films.download)
-            if arrive:
-                fetch.part_of(self.path).write_bytes(arrive)
+        if arrive:
+            fetch.part_of(self.path).write_bytes(arrive)
         self.films.tick(now)
 
     def test_picked_shows_progress_then_plays_when_it_lands(self):
-        with mock.patch.object(fetch.Download, "_spawn", lambda d: self.spawn(d)):
-            self.tick(0)  # RetroArch opened the placeholder: the download starts
-            self.assertEqual(self.films.download.rel, self.rel)
-            self.tick(2, arrive=b"01234")
-            self.assertEqual(self.sent[-1], "SHOW_MSG Downloading Wrath of the Ninja: 50% (0 of 0 MB)")
-            self.tick(3, arrive=b"0123456789")
+        self.tick(0)  # RetroArch opened the placeholder: the download starts
+        self.assertEqual(self.films.download.rel, self.rel)
+        self.tick(2, arrive=b"01234")
+        self.assertEqual(self.sent[-1], "SHOW_MSG Downloading Wrath of the Ninja: 50% (0 of 0 MB)")
+        self.tick(3, arrive=b"0123456789")
         self.assertEqual(self.played, [self.path])
         self.assertTrue(self.store.is_copy(self.path))
         self.assertIn(self.rel, self.store.last_played())
 
     def test_leaving_the_downloading_screen_finishes_without_playing(self):
-        with mock.patch.object(fetch.Download, "_spawn", lambda d: self.spawn(d)):
-            self.tick(0)
-            self.open = []  # back to the menu
-            self.tick(1, arrive=b"0123456789")
+        self.tick(0)
+        self.open = []  # back to the menu
+        self.tick(1, arrive=b"0123456789")
         self.assertEqual(self.played, [])
         self.assertEqual(self.sent[-1], "SHOW_MSG Wrath of the Ninja is here")
         self.assertTrue(self.store.is_copy(self.path))
@@ -1006,3 +999,15 @@ class DownloadToPlayTests(unittest.TestCase):
             self.films.tick(0)
         self.assertIsNone(self.films.download)
         self.assertEqual(self.sent, ["SHOW_MSG Not enough room on the SD card for this one"])
+
+
+    def test_a_part_removed_mid_download_starts_over(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp, "film.mp4")
+            dst.write_bytes(b"placeholder")
+            child = mock.Mock(poll=mock.Mock(return_value=0), pid=1)
+            d = fetch.Download("f", Path("/share/f"), dst, 10, now=0, spawn=lambda: child)
+            d.got = 10  # it had all arrived, then the timer removed the .part
+            d.tick(1)
+            self.assertFalse(d.done)
+            self.assertEqual(d.got, 0)

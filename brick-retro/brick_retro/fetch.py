@@ -15,11 +15,13 @@ import os
 import signal
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from .store import PART
 
 CHUNK = 1 << 20  # 1 MiB a read: progress shows, and a stall is noticed, quickly
+WAITING_SECONDS = 10  # no new bytes this long: the progress says "waiting on Wi-Fi"
 
 
 def copy(src: Path, dst_part: Path, chunk: int = CHUNK) -> None:
@@ -45,7 +47,7 @@ class Download:
     """One film on its way: call tick() about once a second."""
 
     def __init__(self, rel: str, src: Path, dst: Path, size: int, now: float,
-                 stall_seconds: float = 45, spawn=None):
+                 stall_seconds: float = 45, spawn: Callable[[], subprocess.Popen] | None = None):
         self.rel, self.src, self.dst, self.size = rel, src, dst, size
         self.stall_seconds = stall_seconds
         self.spawn = spawn or self._spawn
@@ -65,7 +67,7 @@ class Download:
         except OSError:
             return 0
 
-    def stalled(self, now: float, after: float = 10) -> bool:
+    def stalled(self, now: float, after: float = WAITING_SECONDS) -> bool:
         """No new bytes for a while: Wi-Fi is the hold-up."""
         return now - self.progress_at >= after
 
@@ -80,7 +82,8 @@ class Download:
                 self.kill()  # stuck on a read; the next tick starts another
                 self.retries += 1
             return
-        exited, self.proc = self.proc is not None, None
+        exited = self.proc is not None
+        self.proc = None
         if self.got >= self.size:
             self._finish()
             return
@@ -91,10 +94,13 @@ class Download:
 
     def _finish(self) -> None:
         part = part_of(self.dst)
-        if part.stat().st_size != self.size:
-            part.unlink()  # the share's copy changed under us: start over
+        try:
+            size = part.stat().st_size
+        except FileNotFoundError:
+            size = -1  # removed under us (the film left presto's list): start over
+        if size != self.size:
+            part.unlink(missing_ok=True)  # or the share's copy changed: start over
             self.got = 0
-            self.proc = None
             return
         part.replace(self.dst)  # over the placeholder link: the film is here
         self.done = True
