@@ -886,7 +886,9 @@ also wouldn't fit beside the rest on the SD card.
   over the board. Start + Select opens RetroArch's menu; quitting RetroArch
   (Quit, twice), or holding Home for 3 seconds (always works, even when
   RetroArch has lost the pad), shows the board again. With the controller already on, Home
-  opens the games.
+  opens the games. A RetroArch frozen on a read for a minute (a film on the movies
+  share when Wi-Fi stalls) is killed (`BRICK_RETRO_STUCK_SECONDS`, 60); Home
+  opens it again.
 - **Volume:** hold Home and press the D-pad up or down. Ten notches up to
   `BRICK_RETRO_MAX_VOLUME` (0.5 of the DAC's range; 0.8 from 2026-10-17 to 10-26:
   the Picade's speaker is very loud, so the user keeps the level low and

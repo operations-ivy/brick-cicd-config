@@ -21,10 +21,11 @@ RUNNING = REGISTRY.gauge("brick_retro_retroarch_running", "1 while RetroArch is 
 PADS = REGISTRY.gauge("brick_retro_pads_connected", "Game controllers connected now.")
 LAUNCHES = REGISTRY.counter("brick_retro_launches_total", "Times RetroArch was opened for a controller.")
 CLOSES = REGISTRY.counter("brick_retro_closes_total",
-                          "Times brick-retro closed RetroArch: idle (no controller) or home (Home held).",
+                          "Times brick-retro closed RetroArch: idle (no controller), home (Home held) "
+                          "or stuck (frozen on I/O, killed).",
                           ["reason"])
 CONNECTS = REGISTRY.counter("brick_retro_pad_connects_total", "Controllers that connected.")
-for reason in ("idle", "home"):
+for reason in ("idle", "home", "stuck"):
     CLOSES.inc(0, reason=reason)
 LAUNCHES.inc(0)
 CONNECTS.inc(0)

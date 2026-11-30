@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import struct
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -139,6 +140,51 @@ class VideoPlayingTests(unittest.TestCase):
                 self.assertFalse(brick_main.video_playing(mount, proc))
                 (fds / "4").symlink_to(mount / "480p" / "movies" / "Film.mp4")
                 self.assertTrue(brick_main.video_playing(mount, proc))
+
+
+class StuckTests(unittest.TestCase):
+    def test_d_state_is_stuck(self):
+        with tempfile.TemporaryDirectory() as d:
+            proc = Path(d)
+            (proc / "42").mkdir()
+            stat = proc / "42" / "stat"
+            with mock.patch.object(brick_main, "retroarch_pids", return_value=["42", "43"]):  # 43 quit
+                stat.write_text("42 (retro arch) S 1 42 42 0 -1")
+                self.assertFalse(brick_main.retroarch_stuck(proc))
+                stat.write_text("42 (retro arch) D 1 42 42 0 -1")  # a space in the name
+                self.assertTrue(brick_main.retroarch_stuck(proc))
+
+    def test_only_a_minute_stuck_without_a_break_counts(self):
+        watch = brick_main.StuckWatch(60)
+        self.assertFalse(watch.tick(True, 0))
+        self.assertFalse(watch.tick(True, 59))
+        self.assertFalse(watch.tick(False, 60))  # the read came back
+        self.assertFalse(watch.tick(True, 61))
+        self.assertFalse(watch.tick(True, 120))
+        self.assertTrue(watch.tick(True, 121))
+
+
+class RedialTests(unittest.TestCase):
+    def test_a_pad_that_doesnt_answer_doesnt_stop_the_rest(self):
+        calls = []
+
+        def run(cmd, **kwargs):
+            calls.append(cmd[-1])
+            if cmd[-1] == "AA":
+                raise subprocess.TimeoutExpired(cmd, 15)
+
+        class Inline:
+            def __init__(self, target, daemon):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        with (mock.patch.object(brick_main, "trusted_pads", return_value=["AA", "BB"]),
+              mock.patch.object(brick_main.subprocess, "run", side_effect=run),
+              mock.patch.object(brick_main.threading, "Thread", Inline)):
+            brick_main.redial()
+        self.assertEqual(calls, ["AA", "BB"])
 
 
 class VolumeTests(unittest.TestCase):
