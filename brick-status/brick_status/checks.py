@@ -76,6 +76,13 @@ class Prometheus:
 QUERY_ERRORS = (OSError, RuntimeError, ValueError, KeyError)
 
 
+# Hosts outside the cluster that come and go, by their node-exporter job
+# (scraped as instance <host>): the nodes' page shows them while they're on,
+# and while they're off (that job down) none of their scrapes warn (the user,
+# 2026-11-29). One of their services down while the host is up still does.
+PART_TIME_HOSTS = {"brick1982": "brick1982-node", "lidlesseye": "lidlesseye-node"}
+
+
 # Maintenance windows (jenkins/bin/maintenance, the maintenance-window job): one
 # Pushgateway series per node, its end as a unix time (+Inf: until it's ended).
 MAINTENANCE = "brick_maintenance_until_seconds > time()"
@@ -161,12 +168,18 @@ def cluster_checks(prom: Prometheus, internet: bool = True) -> list[Check]:
     # A finished Job's pod (the chuck importer) stays behind until the Job is
     # deleted, and Prometheus keeps trying to scrape it; it isn't down, it's done.
     hosts = {m["instance"]: m.get("nodename", "") for m, _ in prom.query("node_uname_info")} if maint else {}
-    for m, _ in prom.query('up == 0 unless on (namespace, pod) '
-                           '(kube_pod_status_phase{phase=~"Succeeded|Failed"} == 1)'):
+    down = prom.query('up == 0 unless on (namespace, pod) '
+                      '(kube_pod_status_phase{phase=~"Succeeded|Failed"} == 1)')
+    # A part-time host whose own node-exporter is down is off: every scrape of it is.
+    off = {m.get("instance") for m, _ in down if PART_TIME_HOSTS.get(m.get("instance")) == m.get("job")}
+    for m, _ in down:
         instance = m.get("instance", "")
-        host = hosts.get(instance) or instance.split(":")[0]
+        # A node that's off has no node_uname_info; its kubelet's targets say which node.
+        host = m.get("node") or hosts.get(instance) or instance.split(":")[0]
         if host in maint or (m.get("namespace"), m.get("pod")) in on_maint:
             continue  # its node is in maintenance
+        if host in off:
+            continue  # a part-time host that's off, not broken
         checks.append(Check("cluster", f"scrape {m.get('job', '?')}", WARN,
                             f"{m.get('instance', '')} down"))
     return checks
@@ -482,10 +495,11 @@ def _clock(ts: float, now: float) -> str:
     return hm if at.date() == today.date() else f"{at:%a} {hm}"
 
 
-# The cluster's own node-exporter DaemonSet only: brick9000 reads its own
-# vitals (LocalVitals, so they show when the cluster is down), and brick69,
-# scraped as a host outside the cluster, wanders off wardriving.
-NODES = 'job="node-exporter"'
+# The cluster's own node-exporter DaemonSet, and the part-time hosts' own
+# node-exporter jobs. brick9000 reads its own vitals (LocalVitals, so they
+# show when the cluster is down), and brick69, scraped as a host outside the
+# cluster, wanders off wardriving.
+NODES = 'job=~"' + "|".join(["node-exporter", *PART_TIME_HOSTS.values()]) + '"'
 VITALS_QUERIES = {
     "cpu": f'100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{{{NODES},mode="idle"}}[2m])))',
     "mem": f"100 * (1 - node_memory_MemAvailable_bytes{{{NODES}}} / node_memory_MemTotal_bytes{{{NODES}}})",
