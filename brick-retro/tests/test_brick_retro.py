@@ -162,6 +162,8 @@ class StuckTests(unittest.TestCase):
         self.assertFalse(watch.tick(True, 61))
         self.assertFalse(watch.tick(True, 120))
         self.assertTrue(watch.tick(True, 121))
+        self.assertFalse(watch.tick(True, 122))  # killed: the next one gets its own minute
+        self.assertTrue(watch.tick(True, 182))
 
 
 class RedialTests(unittest.TestCase):

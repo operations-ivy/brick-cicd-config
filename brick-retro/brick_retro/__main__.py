@@ -8,7 +8,8 @@
 Turning a paired controller on opens RetroArch's game list over the board;
 quitting RetroArch, or holding Home for 3 seconds, shows the board again.
 Home held + D-pad up/down sets the volume. A RetroArch stuck waiting on I/O
-(a film on the movies share when Wi-Fi stalls) is killed after STUCK_SECONDS. While RetroArch runs, brick-status keeps the screen on (the flag file).
+(a film on the movies share when Wi-Fi stalls) is killed after STUCK_SECONDS.
+While RetroArch runs, brick-status keeps the screen on (the flag file).
 """
 
 import http.client
@@ -95,8 +96,9 @@ def retroarch_stuck(proc: Path = Path("/proc")) -> bool:
 
 
 class StuckWatch:
-    """True once RetroArch has been stuck at every tick for `seconds`: a read
-    or two in D state is normal, a frozen picture for a minute isn't."""
+    """True once RetroArch has been stuck at every tick for `seconds`, then it
+    starts over: a read or two in D state is normal, a frozen picture for a
+    minute isn't."""
 
     def __init__(self, seconds: float):
         self.seconds = seconds
@@ -108,7 +110,10 @@ class StuckWatch:
             return False
         if self.since is None:
             self.since = now
-        return now - self.since >= self.seconds
+        if now - self.since < self.seconds:
+            return False
+        self.since = None
+        return True
 
 
 def kill_stuck_retroarch() -> None:
@@ -251,7 +256,6 @@ def daemon() -> None:
             launcher.known = set(pads)  # and don't reopen it for the same pad
         if stuck.tick(retroarch_stuck(), time.monotonic()):
             kill_stuck_retroarch()
-            stuck.since = None
             launcher.known = set(pads)  # don't reopen it by itself: Home does
         launcher.tick(set(pads), home)
         running = retroarch_running()
