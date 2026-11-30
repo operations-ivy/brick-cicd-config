@@ -24,6 +24,7 @@ def brickImages() {
         'whitepatrick/overwatch':     [repo: 'overwatch', dockerfile: 'Dockerfile'],
         'whitepatrick/presto-photos': [repo: 'presto', dockerfile: 'Dockerfile'],
         'whitepatrick/brick-games':   [repo: 'brick-games', dockerfile: 'Dockerfile'],
+        'whitepatrick/lidlesseye-watch': [repo: 'lidlesseye-watch', dockerfile: 'Dockerfile'],
         'whitepatrick/brick-jenkins': [repo: 'brick-cicd-config', dockerfile: 'Dockerfile', context: 'jenkins',
                                        tagArg: 'BRICK_JENKINS_TAG', values: 'jenkins/values.yaml', verify: false],
     ]
