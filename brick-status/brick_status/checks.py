@@ -171,7 +171,8 @@ def cluster_checks(prom: Prometheus, internet: bool = True) -> list[Check]:
     down = prom.query('up == 0 unless on (namespace, pod) '
                       '(kube_pod_status_phase{phase=~"Succeeded|Failed"} == 1)')
     # A part-time host whose own node-exporter is down is off: every scrape of it is.
-    off = {m.get("instance") for m, _ in down if PART_TIME_HOSTS.get(m.get("instance")) == m.get("job")}
+    off = {inst for m, _ in down
+           if (inst := m.get("instance")) in PART_TIME_HOSTS and PART_TIME_HOSTS[inst] == m.get("job")}
     for m, _ in down:
         instance = m.get("instance", "")
         # A node that's off has no node_uname_info; its kubelet's targets say which node.
@@ -499,7 +500,8 @@ def _clock(ts: float, now: float) -> str:
 # node-exporter jobs. brick9000 reads its own vitals (LocalVitals, so they
 # show when the cluster is down), and brick69, scraped as a host outside the
 # cluster, wanders off wardriving.
-NODES = 'job=~"' + "|".join(["node-exporter", *PART_TIME_HOSTS.values()]) + '"'
+NODE_JOBS = "|".join(["node-exporter", *PART_TIME_HOSTS.values()])
+NODES = f'job=~"{NODE_JOBS}"'
 VITALS_QUERIES = {
     "cpu": f'100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{{{NODES},mode="idle"}}[2m])))',
     "mem": f"100 * (1 - node_memory_MemAvailable_bytes{{{NODES}}} / node_memory_MemTotal_bytes{{{NODES}}})",
