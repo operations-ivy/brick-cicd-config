@@ -3,11 +3,13 @@
 presto's picker (presto.brick.nozdormu.cloud/media/devices) is one list for
 every device; presto's GET /api/media/sync?device=brick9000 says which of
 them brick9000 holds (the 480p copies: devices.yaml's `video_480p`). They
-stay on brick2000 and play off the movies share, mounted read-only at
-/mnt/brick/movies (install.sh), in RetroArch's built-in video player
-(the "ffmpeg" core compiled into Debian's RetroArch), so a controller picks
-them like games. Two playlists: Movies, and TV (each show's episodes in
-order).
+live on brick2000's movies share (mounted read-only at /mnt/brick/movies,
+install.sh) and play from brick9000's own SD card (store.py): the playlists
+point at the store, where a film not downloaded yet is a "Downloading" clip
+and picking it brings the film over (fetch.py). They play in RetroArch's
+built-in video player (the "ffmpeg" core compiled into Debian's RetroArch),
+so a controller picks them like games. Two playlists: Movies, and TV (each
+show's episodes in order).
 
 If presto can't be reached, the playlists stay as they were: the board and
 the games never wait on the cluster.
@@ -18,6 +20,8 @@ from __future__ import annotations
 import json
 import urllib.request
 from pathlib import Path, PurePosixPath
+
+from .store import Store
 
 MOVIES = "Movies"
 TV = "TV"
@@ -48,8 +52,15 @@ def entry(path: str) -> tuple[str, str] | None:
     return None
 
 
-def playlists(manifest: dict, mount: Path) -> dict[str, dict]:
-    """RetroArch's playlist documents, by name, for the manifest's movies share files."""
+def wanted(manifest: dict) -> dict[str, int]:
+    """The manifest's films and episodes that go in a playlist: {path: bytes}."""
+    return {f["path"]: f["bytes"] for f in manifest.get("files", [])
+            if f.get("share") == "movies" and entry(f["path"])}
+
+
+def playlists(manifest: dict, root: Path) -> dict[str, dict]:
+    """RetroArch's playlist documents, by name, for the manifest's movies share
+    files, at their paths under root (the store)."""
     items: dict[str, list[dict]] = {name: [] for name in PLAYLISTS}
     for f in sorted(manifest.get("files", []), key=lambda f: f["path"].casefold()):
         if f.get("share") != "movies" or not (where := entry(f["path"])):
@@ -57,7 +68,7 @@ def playlists(manifest: dict, mount: Path) -> dict[str, dict]:
         name, label = where
         items[name].append(
             {
-                "path": str(mount / f["path"]),
+                "path": str(root / f["path"]),
                 "label": label,
                 "core_path": CORE_PATH,
                 "core_name": CORE_NAME,
@@ -96,7 +107,9 @@ def write(docs: dict[str, dict], playlist_dir: Path) -> dict[str, int]:
     return counts
 
 
-def sync(url: str, mount: Path, playlist_dir: Path, fetch_fn=fetch) -> dict[str, int]:
-    """Fetch brick9000's list from presto and rewrite the playlists. If the fetch
-    raises, nothing is written: the old playlists stay."""
-    return write(playlists(fetch_fn(url), mount), playlist_dir)
+def sync(url: str, store: Store, playlist_dir: Path, fetch_fn=fetch) -> dict[str, int]:
+    """Fetch brick9000's list from presto, stock the store to match and rewrite
+    the playlists. If the fetch raises, nothing changes: the old playlists stay."""
+    manifest = fetch_fn(url)
+    store.stock(wanted(manifest))
+    return write(playlists(manifest, store.root), playlist_dir)
