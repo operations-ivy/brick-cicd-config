@@ -25,10 +25,13 @@ CLOSES = REGISTRY.counter("brick_retro_closes_total",
                           "or stuck (frozen on I/O, killed).",
                           ["reason"])
 CONNECTS = REGISTRY.counter("brick_retro_pad_connects_total", "Controllers that connected.")
+VIDEO_DOWNLOADS = REGISTRY.counter("brick_retro_video_downloads_total",
+                                   "Films and episodes downloaded onto the SD card to play.")
 for reason in ("idle", "home", "stuck"):
     CLOSES.inc(0, reason=reason)
 LAUNCHES.inc(0)
 CONNECTS.inc(0)
+VIDEO_DOWNLOADS.inc(0)
 
 _written = ""
 

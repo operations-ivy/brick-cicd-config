@@ -1001,24 +1001,38 @@ controller like a game. They're the videos picked on presto's picker
 as presto's `GET /api/media/sync?device=brick9000` lists them: the 480p
 copies (devices.yaml tag `video_480p`; a Pi 4 decodes them in software).
 
-- **The files stay on brick2000** and play off its `movies` Samba share,
-  mounted read-only at `/mnt/brick/movies` on first use (install.sh's
-  fstab line: an automount, `nofail`, a 15 s mount timeout, so the board
-  never waits on it). 480p is ~2 Mbit/s; brick9000 pulls ~56 Mbit/s from
-  brick2000 over Wi-Fi.
+- **Download to play** (the user, 2026-11-30, after films froze when
+  Wi-Fi stalled): films play from brick9000's own SD card, never off the
+  share. The playlists point at `~/videos` (`BRICK_RETRO_VIDEO_DIR`, the
+  share's paths), where a film not downloaded yet is a hard link to one
+  "Downloading" clip (`retroarch/downloading.mp4`, Terminus on the theme's
+  colors, 4 hours of a still frame, ~1 MB). Picking one shows that clip with
+  the progress over it (`Downloading <title>: 42% (220 of 525 MB)`, RetroArch's
+  `SHOW_MSG` network command), and RetroArch reopens on the film when it has
+  arrived. Leaving the screen lets it finish without playing ("is here").
+  brick-retro copies in a child process, appending to `<film>.part`, and
+  kills and restarts a child that makes no progress for 45 s (a read on the
+  share can hang in the kernel when Wi-Fi stalls), so a download survives
+  stalls and resumes. A copy not played for 7 days goes back to a placeholder
+  (brick-videos.timer, `store.py`), and before a download the copies played
+  longest ago make room so 10 GB stay free (`BRICK_RETRO_VIDEO_RESERVE_GB`).
+  When each was last played: `~/.local/state/brick-retro/videos-played.json`.
+- **The share:** brick2000's `movies` Samba share, mounted read-only at
+  `/mnt/brick/movies` on first use (install.sh's fstab line: an automount,
+  `nofail`, a 15 s mount timeout, so the board never waits on it).
 - **The share's account** is the read-only `media` one, in
   `/etc/brick-media-shares/media.cred` (root, mode 600; `username=media`,
   `password=...`), put there by hand; install.sh says so when it's missing.
   `BRICK_MOVIES_SHARE` in `~/.config/brick-retro/env` is the share's
   address: an IPv4 one here, since `brick2000` resolves to IPv6 only.
-- **brick-videos.timer** rewrites the playlists every 15 minutes
-  (`python3 -m brick_retro videos`). If presto can't be reached they stay as
+- **brick-videos.timer** rewrites the playlists and stocks `~/videos` every
+  15 minutes (`python3 -m brick_retro videos`). If presto can't be reached they stay as
   they were, and the unit still succeeds, so a cluster outage doesn't turn
   the board red. The thumbnail sync skips these two playlists.
 - **The pad sleeps during a film** (an 8BitDo powers down after 15-20 idle
   minutes). A video plays on: the video player has its own RetroArch
   override (`retroarch/config/FFmpeg/FFmpeg.cfg`: no `pause_on_disconnect`),
-  and while RetroArch has a file on the movies share open, brick-retro waits
+  and while RetroArch has a film open, brick-retro waits
   4 hours without a pad (`BRICK_RETRO_VIDEO_EXIT_SECONDS`) instead of 15
   minutes before closing it. Wake the pad (Home) to use the menu again.
 

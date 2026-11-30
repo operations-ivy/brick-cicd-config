@@ -1,5 +1,6 @@
 import dataclasses
 import json
+import os
 import struct
 import subprocess
 import tempfile
@@ -10,7 +11,7 @@ from unittest import mock
 from pathlib import Path
 
 from brick_retro import __main__ as brick_main
-from brick_retro import games, retro_metrics, thumbnails, videos
+from brick_retro import fetch, games, retro_metrics, store, thumbnails, videos
 from brick_retro.pads import BTN_DPAD_DOWN, BTN_DPAD_UP, BTN_GAMEPAD, BTN_JOYSTICK, BTN_MODE, Launcher, Volume, is_pad
 
 
@@ -740,11 +741,11 @@ class VideosTests(unittest.TestCase):
         self.assertIsNone(videos.entry("480p/odd.mp4"))
         self.assertIsNone(videos.entry("480p/tv/loose.mp4"))
 
-    def test_playlists_play_off_the_share_in_retroarchs_player(self):
-        docs = videos.playlists(self.MANIFEST, Path("/mnt/brick/movies"))
+    def test_playlists_play_off_the_sd_card_in_retroarchs_player(self):
+        docs = videos.playlists(self.MANIFEST, Path("/home/zaphod/videos"))
         self.assertEqual(set(docs), {"Movies", "TV"})
         [movie] = docs["Movies"]["items"]
-        self.assertEqual(movie, {"path": "/mnt/brick/movies/480p/movies/Akira (1988).mp4", "label": "Akira (1988)",
+        self.assertEqual(movie, {"path": "/home/zaphod/videos/480p/movies/Akira (1988).mp4", "label": "Akira (1988)",
                                  "core_path": "builtin", "core_name": "ffmpeg", "crc32": "DETECT",
                                  "db_name": "Movies.lpl"})
         # Each show's episodes in order, and RetroArch told not to re-sort them.
@@ -769,11 +770,17 @@ class VideosTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             (d / "TV.lpl").write_text("old")
+            clip = d / "clip.mp4"
+            clip.write_bytes(b"clip")
+            st = store.Store(d / "videos", d / "state", clip)
             with self.assertRaises(OSError):
-                videos.sync("http://presto/x", Path("/m"), d, fetch_fn=down)
+                videos.sync("http://presto/x", st, d, fetch_fn=down)
             self.assertEqual((d / "TV.lpl").read_text(), "old")
-            counts = videos.sync("http://presto/x", Path("/m"), d, fetch_fn=lambda url: self.MANIFEST)
+            self.assertFalse((d / "videos").exists())  # nothing stocked either
+            counts = videos.sync("http://presto/x", st, d, fetch_fn=lambda url: self.MANIFEST)
             self.assertEqual(counts, {"Movies": 1, "TV": 4})
+            self.assertTrue(st.is_placeholder(d / "videos/480p/movies/Akira (1988).mp4"))
+            self.assertEqual(len(st.wanted()), 5)  # not the music, not the odd one
 
     def test_thumbnails_skip_the_video_playlists(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -784,3 +791,223 @@ class VideosTests(unittest.TestCase):
                                      index_fn=lambda *a: asked.append(a) or {}, fetch_fn=lambda *a: None)
             self.assertEqual(counts, {})
             self.assertEqual(asked, [])
+
+
+class StoreTests(unittest.TestCase):
+    """brick9000's own copies on the SD card (store.py)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        d = Path(self.tmp.name)
+        self.clip = d / "clip.mp4"
+        self.clip.write_bytes(b"downloading")
+        self.store = store.Store(d / "videos", d / "state", self.clip)
+        self.root = self.store.root
+
+    def copy(self, rel: str, data: bytes = b"film!") -> Path:
+        path = self.root / rel
+        path.unlink()
+        path.write_bytes(data)
+        return path
+
+    def test_stock_links_placeholders_and_drops_what_is_gone(self):
+        self.store.stock({"480p/movies/A.mp4": 5, "480p/tv/S/S - 01.mp4": 5})
+        a = self.root / "480p/movies/A.mp4"
+        self.assertTrue(self.store.is_placeholder(a))
+        self.assertFalse(self.store.is_copy(a))
+        self.copy("480p/movies/A.mp4")
+        self.assertTrue(self.store.is_copy(a))
+        (self.root / "480p/tv/S/S - 02.mp4.part").write_bytes(b"half")
+        counts = self.store.stock({"480p/movies/A.mp4": 5})
+        self.assertEqual(counts, {"copies": 1, "placeholders": 0, "removed": 2})
+        self.assertFalse((self.root / "480p/tv").exists())  # empty folders go too
+        self.assertEqual(a.read_bytes(), b"film!")  # a copy stays
+
+    def test_a_copy_of_the_wrong_size_is_downloaded_again(self):
+        self.store.stock({"480p/movies/A.mp4": 5})
+        self.copy("480p/movies/A.mp4", b"old")
+        self.store.stock({"480p/movies/A.mp4": 5})  # the share's copy changed
+        self.assertTrue(self.store.is_placeholder(self.root / "480p/movies/A.mp4"))
+
+    def test_a_new_clip_relinks_every_placeholder(self):
+        self.store.stock({"480p/movies/A.mp4": 5})
+        self.clip.write_bytes(b"downloading, new look")
+        self.store.stock({"480p/movies/A.mp4": 5})
+        a = self.root / "480p/movies/A.mp4"
+        self.assertTrue(self.store.is_placeholder(a))
+        self.assertEqual(a.read_bytes(), b"downloading, new look")
+
+    def test_a_week_unplayed_goes_back_to_a_placeholder(self):
+        day = store.DAY
+        self.store.stock({"480p/movies/A.mp4": 5, "480p/movies/B.mp4": 5})
+        a, b = self.copy("480p/movies/A.mp4"), self.copy("480p/movies/B.mp4")
+        os.utime(a, (0, 0))
+        os.utime(b, (0, 0))
+        self.store.played("480p/movies/B.mp4", now=6 * day)  # watched on day six
+        self.assertEqual(self.store.evict(now=7 * day + 1), ["480p/movies/A.mp4"])
+        self.assertTrue(self.store.is_placeholder(a))
+        self.assertTrue(self.store.is_copy(b))
+        self.assertEqual(self.store.evict(now=13 * day + 1), ["480p/movies/B.mp4"])
+
+    def test_room_is_made_from_the_longest_unplayed(self):
+        self.store.stock({"480p/movies/A.mp4": 5, "480p/movies/B.mp4": 5, "480p/movies/C.mp4": 5})
+        for rel, when in (("A", 3), ("B", 1), ("C", 2)):
+            self.copy(f"480p/movies/{rel}.mp4")
+            self.store.played(f"480p/movies/{rel}.mp4", now=when)
+        free = iter([0, 0, 100])  # short twice, then enough
+        with mock.patch.object(store.shutil, "disk_usage", side_effect=lambda path: mock.Mock(free=next(free))):
+            self.assertTrue(self.store.make_room(50, 10, keep="480p/movies/C.mp4"))
+        # B (played longest ago) went, then A; C was kept as asked.
+        self.assertTrue(self.store.is_placeholder(self.root / "480p/movies/B.mp4"))
+        self.assertTrue(self.store.is_placeholder(self.root / "480p/movies/A.mp4"))
+        self.assertTrue(self.store.is_copy(self.root / "480p/movies/C.mp4"))
+        with mock.patch.object(store.shutil, "disk_usage", return_value=mock.Mock(free=0)):
+            self.assertFalse(self.store.make_room(50, 10, keep="480p/movies/C.mp4"))
+
+
+class FetchTests(unittest.TestCase):
+    """Bringing a film over through Wi-Fi stalls (fetch.py)."""
+
+    def test_copy_resumes_where_the_last_one_stopped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, part = Path(tmp, "film.mp4"), Path(tmp, "film.mp4.part")
+            src.write_bytes(b"0123456789")
+            part.write_bytes(b"0123")
+            fetch.copy(src, part, chunk=3)
+            self.assertEqual(part.read_bytes(), b"0123456789")
+            fetch.copy(src, part)  # nothing left: unchanged
+            self.assertEqual(part.read_bytes(), b"0123456789")
+
+    def _download(self, tmp: str, size: int = 10):
+        dst = Path(tmp, "film.mp4")
+        dst.write_bytes(b"placeholder")
+        children = []
+
+        def spawn():
+            child = mock.Mock()
+            child.poll.return_value = None  # running
+            child.pid = 4242
+            children.append(child)
+            return child
+
+        return fetch.Download("480p/movies/film.mp4", Path("/share/film.mp4"), dst, size, now=0,
+                              stall_seconds=45, spawn=spawn), dst, children
+
+    def test_a_stalled_child_is_killed_and_another_started(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, dst, children = self._download(tmp)
+            part = fetch.part_of(dst)
+            d.tick(0)
+            self.assertEqual(len(children), 1)
+            part.write_bytes(b"0123")
+            d.tick(10)
+            self.assertEqual(d.status("Film", 10), "Downloading Film: 40% (0 of 0 MB)")
+            self.assertIn("waiting on Wi-Fi", d.status("Film", 21))
+            with mock.patch.object(fetch.os, "killpg") as killpg:
+                d.tick(55)  # no new bytes for 45 s
+            killpg.assert_called_once_with(4242, fetch.signal.SIGKILL)
+            d.tick(56)
+            self.assertEqual((len(children), d.retries), (2, 1))
+            d.tick(100)  # the new child gets its own 45 s
+            self.assertEqual(len(children), 2)
+
+    def test_the_finished_file_replaces_the_placeholder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, dst, children = self._download(tmp)
+            d.tick(0)
+            fetch.part_of(dst).write_bytes(b"0123456789")
+            d.tick(1)  # all there, but the child is still syncing
+            self.assertFalse(d.done)
+            children[0].poll.return_value = 0
+            d.tick(2)
+            self.assertTrue(d.done)
+            self.assertEqual(dst.read_bytes(), b"0123456789")
+            self.assertFalse(fetch.part_of(dst).exists())
+
+    def test_a_child_that_errors_is_retried(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, dst, children = self._download(tmp)
+            d.tick(0)
+            children[0].poll.return_value = 1  # the share said no
+            d.tick(1)
+            self.assertEqual((len(children), d.retries), (2, 1))
+
+
+class DownloadToPlayTests(unittest.TestCase):
+    """Picking a film that isn't on the card yet (brick_retro's Videos)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        d = Path(self.tmp.name)
+        clip = d / "clip.mp4"
+        clip.write_bytes(b"downloading")
+        self.store = store.Store(d / "videos", d / "state", clip)
+        self.rel = "480p/movies/Wrath of the Ninja.mp4"
+        self.store.stock({self.rel: 10})
+        self.path = self.store.root / self.rel
+        self.open = [self.path]
+        self.sent, self.played = [], []
+        self.films = brick_main.Videos(self.store, Path("/share"), opened=lambda: list(self.open),
+                                       send=self.sent.append, play=self.played.append, reserve=0)
+        self.children = []
+
+        def spawn(download):
+            child = mock.Mock()
+            child.poll.return_value = 0  # finishes at once
+            self.children.append(child)
+            return child
+
+        patcher = mock.patch.object(fetch.Download, "_spawn", spawn)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tick(self, now, arrive=b""):
+        if arrive:
+            fetch.part_of(self.path).write_bytes(arrive)
+        self.films.tick(now)
+
+    def test_picked_shows_progress_then_plays_when_it_lands(self):
+        self.tick(0)  # RetroArch opened the placeholder: the download starts
+        self.assertEqual(self.films.download.rel, self.rel)
+        self.tick(2, arrive=b"01234")
+        self.assertEqual(self.sent[-1], "SHOW_MSG Downloading Wrath of the Ninja: 50% (0 of 0 MB)")
+        self.tick(3, arrive=b"0123456789")
+        self.assertEqual(self.played, [self.path])
+        self.assertTrue(self.store.is_copy(self.path))
+        self.assertIn(self.rel, self.store.last_played())
+
+    def test_leaving_the_downloading_screen_finishes_without_playing(self):
+        self.tick(0)
+        self.open = []  # back to the menu
+        self.tick(1, arrive=b"0123456789")
+        self.assertEqual(self.played, [])
+        self.assertEqual(self.sent[-1], "SHOW_MSG Wrath of the Ninja is here")
+        self.assertTrue(self.store.is_copy(self.path))
+
+    def test_playing_a_copy_is_written_down(self):
+        self.path.unlink()
+        self.path.write_bytes(b"0123456789")
+        self.films.tick(100)
+        self.films.tick(130)  # not every second
+        self.assertEqual(self.store.last_played(), {self.rel: 100})
+        self.assertIsNone(self.films.download)
+
+    def test_no_room_says_so(self):
+        with mock.patch.object(store.shutil, "disk_usage", return_value=mock.Mock(free=0)):
+            self.films.tick(0)
+        self.assertIsNone(self.films.download)
+        self.assertEqual(self.sent, ["SHOW_MSG Not enough room on the SD card for this one"])
+
+
+    def test_a_part_removed_mid_download_starts_over(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp, "film.mp4")
+            dst.write_bytes(b"placeholder")
+            child = mock.Mock(poll=mock.Mock(return_value=0), pid=1)
+            d = fetch.Download("f", Path("/share/f"), dst, 10, now=0, spawn=lambda: child)
+            d.got = 10  # it had all arrived, then the timer removed the .part
+            d.tick(1)
+            self.assertFalse(d.done)
+            self.assertEqual(d.got, 0)
