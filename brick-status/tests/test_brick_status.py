@@ -1634,7 +1634,7 @@ class JenkinsJobsTest(unittest.TestCase):
         images = set(re.findall(r"'(whitepatrick/[\w-]+)':", lib))
         self.assertEqual(images, {"whitepatrick/wigle-sync", "whitepatrick/wigle-console", "whitepatrick/joke-reader",
                                   "whitepatrick/joke-importer", "whitepatrick/overwatch",
-                                  "whitepatrick/presto-photos", "whitepatrick/brick-games",
+                                  "whitepatrick/presto-photos", "whitepatrick/brick-games", "whitepatrick/lidlesseye-watch",
                                   "whitepatrick/brick-jenkins"})
 
     def test_jenkins_builds_its_own_image_and_marks_the_commit(self):
