@@ -7,7 +7,9 @@
 
 Turning a paired controller on opens RetroArch's game list over the board;
 quitting RetroArch, or holding Home for 3 seconds, shows the board again.
-Home held + D-pad up/down sets the volume. While RetroArch runs, brick-status keeps the screen on (the flag file).
+Home held + D-pad up/down sets the volume. A RetroArch stuck waiting on I/O
+(a film on the movies share when Wi-Fi stalls) is killed after STUCK_SECONDS.
+While RetroArch runs, brick-status keeps the screen on (the flag file).
 """
 
 import http.client
@@ -80,6 +82,47 @@ def retroarch_pids() -> list[str]:
     return subprocess.run(["pgrep", "-x", "retroarch"], capture_output=True, text=True).stdout.split()
 
 
+def retroarch_stuck(proc: Path = Path("/proc")) -> bool:
+    """Whether a RetroArch is in uninterruptible sleep (state D): waiting on a
+    read that hasn't come back, like a film on the share when Wi-Fi stalls."""
+    for pid in retroarch_pids():
+        try:
+            stat = (proc / pid / "stat").read_text()
+        except OSError:
+            continue  # it quit meanwhile
+        if stat.rpartition(")")[2].split()[:1] == ["D"]:
+            return True
+    return False
+
+
+class StuckWatch:
+    """True once RetroArch has been stuck at every tick for `seconds`, then it
+    starts over: a read or two in D state is normal, a frozen picture for a
+    minute isn't."""
+
+    def __init__(self, seconds: float):
+        self.seconds = seconds
+        self.since: float | None = None
+
+    def tick(self, stuck: bool, now: float) -> bool:
+        if not stuck:
+            self.since = None
+            return False
+        if self.since is None:
+            self.since = now
+        if now - self.since < self.seconds:
+            return False
+        self.since = None
+        return True
+
+
+def kill_stuck_retroarch() -> None:
+    # SIGKILL gets through a CIFS wait (killable); SIGTERM would never be handled.
+    log.warning("RetroArch stuck waiting on I/O: killing it (Home opens it again)")
+    rm.CLOSES.inc(reason="stuck")
+    subprocess.run(["pkill", "-KILL", "-x", "retroarch"])
+
+
 def _open_paths(pid_dir: Path):
     """The paths a process has open (raises OSError if it has gone)."""
     for fd in (pid_dir / "fd").iterdir():
@@ -133,7 +176,10 @@ def redial() -> None:
     """Ask the trusted pads to reconnect, in the background (a page takes seconds)."""
     def run():
         for mac in trusted_pads():
-            subprocess.run(["bluetoothctl", "connect", mac], capture_output=True, timeout=15)
+            try:
+                subprocess.run(["bluetoothctl", "connect", mac], capture_output=True, timeout=15)
+            except subprocess.TimeoutExpired:
+                log.info("pad didn't answer the redial", mac=mac)  # off or asleep; next pad
     threading.Thread(target=run, daemon=True).start()
 
 
@@ -178,6 +224,7 @@ def daemon() -> None:
                         watching=video_playing,
                         video_exit_seconds=float(env("VIDEO_EXIT_SECONDS", str(4 * 3600))))
     volume = Volume(change_volume)
+    stuck = StuckWatch(float(env("STUCK_SECONDS", "60")))
     log.info("brick-retro up", pads=len(pads))
     while True:
         home = False
@@ -207,6 +254,9 @@ def daemon() -> None:
         if volume.held(time.time()) and retroarch_running():
             force_quit_retroarch()
             launcher.known = set(pads)  # and don't reopen it for the same pad
+        if stuck.tick(retroarch_stuck(), time.monotonic()):
+            kill_stuck_retroarch()
+            launcher.known = set(pads)  # don't reopen it by itself: Home does
         launcher.tick(set(pads), home)
         running = retroarch_running()
         set_flag(running)
