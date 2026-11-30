@@ -632,14 +632,50 @@ class ChecksTest(unittest.TestCase):
         self.assertEqual(got["brick666"]["temp"], 61.0)
         self.assertNotIn("temp_limits", got["brick666"])
 
-    def test_vitals_only_ask_the_clusters_node_exporter(self):
-        """brick9000 reads its own; brick69 is scraped too, but isn't a node."""
+    def test_vitals_ask_the_clusters_node_exporter_and_the_part_time_hosts(self):
+        """brick9000 reads its own; brick69 is scraped too, but isn't shown."""
         asked = []
         prom = type("P", (), {"query": lambda self, q: asked.append(q) or []})()
         checks.cluster_vitals(prom)
         self.assertTrue(asked)
+        selector = 'job=~"node-exporter|brick1982-node|lidlesseye-node"'
         for q in asked:
-            self.assertEqual(q.count('job="node-exporter"'), q.count("node_"), q)
+            self.assertEqual(q.count(selector), q.count("node_"), q)
+        self.assertFalse([q for q in asked if "brick69" in q])
+
+    def test_a_part_time_host_that_is_on_gets_a_card(self):
+        prom = FakeProm({
+            "node_uname_info": [({"instance": "a:1", "nodename": "brick2000"}, 1),
+                                ({"instance": "lidlesseye", "nodename": "lidlesseye"}, 1)],
+            "node_cpu_seconds_total": [({"instance": "a:1"}, 7.0), ({"instance": "lidlesseye"}, 25.0)],
+        })
+        got = {n["node"]: n for n in checks.cluster_vitals(prom)}
+        self.assertEqual(got["lidlesseye"]["cpu"], 25.0)
+
+    def test_a_part_time_host_that_is_off_is_calm(self):
+        """Off (its node job down): none of its scrapes warn; a cluster target still does."""
+        prom = FakeProm({"up == 0": [
+            ({"job": "lidlesseye-node", "instance": "lidlesseye"}, 0),
+            ({"job": "lidlesseye-mediamtx", "instance": "lidlesseye"}, 0),
+            ({"job": "brick1982-node", "instance": "brick1982"}, 0),
+            ({"job": "straylight", "instance": "brick1982"}, 0),
+            ({"job": "presto", "instance": "10.42.0.9:8080"}, 0),
+        ]})
+        scrapes = {c.name: c.state for c in checks.cluster_checks(prom) if c.name.startswith("scrape ")}
+        self.assertEqual(scrapes, {"scrape presto": checks.WARN})
+
+    def test_an_off_nodes_kubelet_in_maintenance_is_calm(self):
+        """Its node-exporter is down too, so only the target's node label names it."""
+        prom = FakeProm({
+            "brick_maintenance_until_seconds": [({"node": "brick666"}, float("inf"))],
+            "up == 0": [({"job": "kubelet", "instance": "192.0.2.71:10250", "node": "brick666"}, 0)],
+        })
+        self.assertFalse([c for c in checks.cluster_checks(prom) if c.name.startswith("scrape ")])
+
+    def test_a_part_time_hosts_service_down_while_it_is_on_warns(self):
+        prom = FakeProm({"up == 0": [({"job": "straylight", "instance": "brick1982"}, 0)]})
+        scrapes = {c.name: c.state for c in checks.cluster_checks(prom) if c.name.startswith("scrape ")}
+        self.assertEqual(scrapes, {"scrape straylight": checks.WARN})
 
     def test_unreachable_prometheus_is_unknown_not_crash(self):
         class Broken:
