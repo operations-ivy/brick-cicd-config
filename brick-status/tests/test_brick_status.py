@@ -1635,6 +1635,7 @@ class JenkinsJobsTest(unittest.TestCase):
         self.assertEqual(images, {"whitepatrick/wigle-sync", "whitepatrick/wigle-console", "whitepatrick/joke-reader",
                                   "whitepatrick/joke-importer", "whitepatrick/overwatch",
                                   "whitepatrick/presto-photos", "whitepatrick/brick-games", "whitepatrick/lidlesseye-watch",
+                                  "whitepatrick/ha-shopping",
                                   "whitepatrick/brick-jenkins"})
 
     def test_jenkins_builds_its_own_image_and_marks_the_commit(self):
