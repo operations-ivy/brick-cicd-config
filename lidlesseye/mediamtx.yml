@@ -55,19 +55,31 @@ moq: false
 paths:
   cam:
     source: rpiCamera
-    # 1080p at 15 fps: the hardware encoder's comfortable rate on the Zero W
-    # (MediaMTX and its camera helper ~25% CPU, tried 2026-11-24). A snapshot
-    # is a frame of this, so this is also the snapshots' size.
+    # 1080p (a snapshot is a frame of this, so also the snapshots' size) at
+    # 5 fps: a frame lasts 200 ms, so at night the shutter can stay open that
+    # long. At 15 fps (2026-11-24 to 2026-11-30) it was capped at 66 ms and the
+    # night view was black. The watcher takes one frame a minute, so only the
+    # live view sees the lower rate.
     rpiCameraWidth: 1920
     rpiCameraHeight: 1080
-    rpiCameraFPS: 15
+    rpiCameraFPS: 5
+    # Night exposure: the `custom` mode in ov5647-night.json (libcamera's
+    # ov5647 tuning, raspberrypi/libcamera 670581c2f85f, plus that one mode)
+    # lets auto-exposure go to a 200 ms shutter and 16x gain, about 6x the
+    # light of the `normal` mode (66 ms, 8x). By day it still picks short
+    # shutters. High-quality colour denoise (the ISP's, not the CPU's) takes
+    # the edge off the high-gain grain.
+    rpiCameraTuningFile: /etc/mediamtx/ov5647-night.json
+    rpiCameraExposure: custom
+    rpiCameraDenoise: cdn_hq
     rpiCameraBitrate: 2000000
     # Baseline: Firefox's WebRTC decodes H.264 with Cisco's OpenH264, which
     # takes only the baseline profile ("codecs not supported by client" with
     # the encoder's auto choice, 2026-11-24). Every other reader takes it too.
     rpiCameraH264Profile: baseline
-    # A keyframe every 2 s: a reader (a snapshot) starts within 2 s.
-    rpiCameraIDRPeriod: 30
+    # A keyframe every 2 s (10 frames at 5 fps): a reader (a snapshot) starts
+    # within 2 s.
+    rpiCameraIDRPeriod: 10
     # Flip here if the octopus mount ends up upside down.
     rpiCameraHFlip: false
     rpiCameraVFlip: false

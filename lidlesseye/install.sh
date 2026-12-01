@@ -41,7 +41,7 @@ if [ "$installed" != "$MEDIAMTX_VERSION" ]; then
 fi
 
 sudo install -d -m 755 /etc/mediamtx
-for f in mediamtx.yml; do
+for f in mediamtx.yml ov5647-night.json; do
     if ! cmp -s "$here/$f" "/etc/mediamtx/$f"; then
         sudo install -m 644 "$here/$f" "/etc/mediamtx/$f"
         changed=yes
