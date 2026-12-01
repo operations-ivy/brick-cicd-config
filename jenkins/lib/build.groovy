@@ -61,9 +61,13 @@ spec:
         runAsGroup: 1000
         seccompProfile: {type: Unconfined}
         appArmorProfile: {type: Unconfined}
+      # 8 GiB: an image with PyTorch (lidlesseye-watch) runs two Poetry
+      # installs at once, one per platform, each near 2 GB while it unpacks
+      # the wheels; at 2 GiB the kernel killed them (build-image #196,
+      # 2026-11-30). bricktop has 31 GB.
       resources:
-        requests: {cpu: 500m, memory: 512Mi}
-        limits: {cpu: "2", memory: 2Gi}
+        requests: {cpu: 500m, memory: 1Gi}
+        limits: {cpu: "2", memory: 8Gi}
     - name: tools
       image: docker.io/whitepatrick/brick-jenkins:@BRICK_JENKINS_TAG@
       command: [sleep]
