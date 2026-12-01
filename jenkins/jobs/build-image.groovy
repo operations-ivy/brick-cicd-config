@@ -7,7 +7,10 @@
 // param PUSH=true Push to Docker Hub (otherwise only build and print the digest)
 pipeline {
     agent { kubernetes { yaml buildkitPod() } }
-    options { disableConcurrentBuilds(); timestamps(); timeout(time: 60, unit: 'MINUTES') }
+    // 2 hours: lidlesseye-watch (PyTorch, about 4 GB an architecture) builds in
+    // about 28 minutes, then pushes over bricktop's Wi-Fi for 30 or more; at 60
+    // minutes the push was cut off (build-image #198, 2026-11-30).
+    options { disableConcurrentBuilds(); timestamps(); timeout(time: 120, unit: 'MINUTES') }
     stages {
         stage('Check') {
             steps {
