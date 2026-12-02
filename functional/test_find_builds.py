@@ -7,6 +7,7 @@ import io
 import sys
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -28,6 +29,7 @@ class FindBuilds(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.state = f"{d.name}/seen"
+        self.ledger = f"{d.name}/ledger"
 
     def poll(self, heads, pins=None, hub=None, options=()):
         pins = {"main": MAIN, **(pins or {})}
@@ -77,13 +79,11 @@ class FindBuilds(unittest.TestCase):
 
     def limited(self, heads, day="2026-12-02", ignore=False):
         """A poll with wigle-sync held to 2 builds a day, on day (New York)."""
-        options = ["--ledger", self.ledger, "--daily", f"{SYNC}=2", *(["--ignore-daily-limit"] if ignore else [])]
-        with mock.patch.object(fb, "today", return_value=fb.date.fromisoformat(day)):
+        options = ["--ledger", self.ledger, "--daily", f"{SYNC}=2"]
+        if ignore:
+            options.append("--ignore-daily-limit")
+        with mock.patch.object(fb, "today", return_value=date.fromisoformat(day)):
             return self.poll(heads, options=options)
-
-    @property
-    def ledger(self):
-        return self.state + ".ledger"
 
     def test_an_image_over_its_daily_limit_waits_for_tomorrow(self):
         C = "c" * 40
@@ -111,6 +111,11 @@ class FindBuilds(unittest.TestCase):
         self.limited({"feature/x": B})
         days = [line.split()[0] for line in Path(self.ledger).read_text().splitlines()]
         self.assertEqual(days, ["2026-12-01", "2026-12-02"])
+
+    def test_a_bad_option_value_is_exit_2_not_a_traceback(self):
+        code, lines, err, _ = self.poll({}, options=["--daily", f"{SYNC}=two"])
+        self.assertEqual((code, lines), (2, []))
+        self.assertIn("bad options", err)
 
     def test_a_quiet_repo_never_asks_docker_hub(self):
         self.assertEqual(self.poll({})[3], [])
