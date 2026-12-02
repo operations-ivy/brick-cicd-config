@@ -18,7 +18,7 @@ from pathlib import Path
 import structlog
 
 from . import board_metrics as bm
-from . import (check, checks, host, lamp, lights, logs, night_shift, notify, party, party_sound, shipped,
+from . import (cameras, check, checks, host, lamp, lights, logs, night_shift, notify, party, party_sound, shipped,
                side, since, units, web)
 from .board import ACTIVE, QUIET, Board
 from .config import (BUTTON_ACTIONS, BUTTON_KEYS, CRT_BUTTON, KEY_CHECK_SIDE, KEY_LAMP, KEY_LEFT, KEY_PARTY,
@@ -171,6 +171,7 @@ def main() -> None:
     lamp_config = lamp.LampConfig.load(settings.lamp_file or lamp.DEFAULT_FILE)
     home_assistant = lamp.HomeAssistant(settings.ha_url, settings.ha_token)
     lamp_watch = lamp.LampWatch(home_assistant, lamp_config.entity)
+    camera_watch = cameras.CameraWatch(home_assistant, settings.board_file)
 
     def lamp_answered(gesture: str, answer: str) -> None:
         bm.LAMP.inc(gesture=gesture, result="unreachable" if answer == lamp.UNREACHABLE else "ok")
@@ -259,7 +260,8 @@ def main() -> None:
     threading.Thread(target=lamp_button.run, daemon=True).start()
     threading.Thread(target=side_button.run, daemon=True).start()
     threading.Thread(target=lamp_watch.run, daemon=True).start()
-    threading.Thread(target=web.serve, args=(settings, board, status, lamp_watch, show),
+    threading.Thread(target=camera_watch.run, daemon=True).start()
+    threading.Thread(target=web.serve, args=(settings, board, status, lamp_watch, show, camera_watch),
                      daemon=True).start()
     log.info("brick-status up", prometheus=settings.prometheus_url,
              board=f"http://{settings.http_host}:{settings.http_port}")

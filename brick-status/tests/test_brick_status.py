@@ -717,6 +717,10 @@ class MirrorTest(unittest.TestCase):
         self.board.toggle_crt(pytime.time())
         self.assertTrue(crt_full())
 
+    def test_state_has_no_cameras_without_a_watch(self):
+        with urllib.request.urlopen(self.base + "/api/state", timeout=2) as r:
+            self.assertEqual(json.load(r)["cameras"], [])
+
     def get(self, path, proxied):
         headers = {"X-Forwarded-For": "192.168.1.50"} if proxied else {}
         try:
@@ -2753,6 +2757,40 @@ class LampReadTest(unittest.TestCase):
         self.assertEqual(watch.get()["brightness_pct"], 5)
         ha.read.assert_called_once_with("light.lamp")
 
+
+
+class CameraWatchTest(unittest.TestCase):
+    """cameras.battery and CameraWatch: the Ring cameras' batteries for the board."""
+
+    def ha(self, states):
+        ha = mock.Mock()
+        ha.state.side_effect = lambda entity: states.get(entity)
+        return ha
+
+    def test_battery_is_a_whole_percent_or_none(self):
+        from brick_status import cameras
+        ha = self.ha({"sensor.a": {"state": "22"}, "sensor.b": {"state": "47.6"},
+                      "sensor.c": {"state": "unavailable"}})
+        self.assertEqual(cameras.battery(ha, "sensor.a"), 22)
+        self.assertEqual(cameras.battery(ha, "sensor.b"), 48)
+        self.assertIsNone(cameras.battery(ha, "sensor.c"))
+        self.assertIsNone(cameras.battery(ha, "sensor.missing"))  # Home Assistant unreachable
+
+    def test_watch_reads_board_yaml_cameras(self):
+        from brick_status import cameras
+        with tempfile.TemporaryDirectory() as d:
+            board = Path(d) / "board.yaml"
+            board.write_text("cameras:\n  - {name: FRONT, battery: sensor.front_battery}\n"
+                             "  - {name: BACK, battery: sensor.backdoor_battery}\n  - {name: NOSENSOR}\n")
+            watch = cameras.CameraWatch(self.ha({"sensor.front_battery": {"state": "22"}}), str(board))
+            self.assertEqual(watch.get(), [])
+            watch.refresh()
+        self.assertEqual(watch.get(), [{"name": "FRONT", "battery": 22}, {"name": "BACK", "battery": None}])
+
+    def test_checked_in_board_yaml_names_both_ring_cameras(self):
+        cams = checks.board_config().get("cameras")
+        self.assertEqual([(c["name"], c["battery"]) for c in cams],
+                         [("FRONT", "sensor.front_battery"), ("BACK", "sensor.backdoor_battery")])
 
 class RecentBuildsTest(unittest.TestCase):
     """checks.recent_builds: the recent-builds screen (off the buttons since #173)."""
