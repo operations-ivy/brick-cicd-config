@@ -413,6 +413,23 @@ class EbootTests(unittest.TestCase):
             with self.subTest(folder):
                 self.assertEqual(games.is_ps1_eboot(self.eboots / folder / "EBOOT.PBP"), ps1)
 
+    def test_sonys_encrypted_eboots_are_left_out(self):
+        # PS1 Classics bought on PSN: PGD-encrypted where a disc's header (one
+        # disc) or the disc table (several) would be. The core can't read them.
+        pbp(self.eboots / "NPUH10001/EBOOT.PBP", "CHRONO TRIGGER®",
+            b"PSISOIMG0000".ljust(0x400, b"\0") + b"\0PGD")
+        pbp(self.eboots / "NPUJ00002/EBOOT.PBP", "Xenogears®",
+            b"PSTITLEIMG000000".ljust(0x200, b"\0") + b"\0PGD")
+        pbp(self.eboots / "SLUS00664/EBOOT.PBP", "Xenogears",
+            b"PSTITLEIMG000000".ljust(0x200, b"\0") + struct.pack("<I", 0x400))
+        for folder, ps1 in (("NPUH10001", False), ("NPUJ00002", False), ("SLUS00664", True)):
+            with self.subTest(folder):
+                self.assertEqual(games.is_ps1_eboot(self.eboots / folder / "EBOOT.PBP"), ps1)
+        names = [p.name for p in games.link_eboots(self.eboots, self.roms)]
+        self.assertIn("Xenogears.pbp", names)
+        self.assertNotIn("CHRONO TRIGGER®.pbp", names)
+        self.assertNotIn("Xenogears®.pbp", names)
+
     def test_junk_and_truncated_files_are_not_eboots(self):
         junk, short = self.root / "junk.pbp", self.root / "short.pbp"
         junk.write_bytes(b"not a pbp")
