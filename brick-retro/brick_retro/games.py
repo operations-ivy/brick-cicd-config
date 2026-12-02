@@ -90,7 +90,7 @@ SYSTEMS = (
 EBOOTS = "psp-eboots"
 # DATA.PSAR's signature for one disc and for several, and where each keeps its
 # first plain data: the disc's header, or the table of where each disc starts.
-_PS1_EBOOT = {b"PSISOIMG": 0x400, b"PSTITLEIMG": 0x200}
+_PS1_PLAIN_AT = {b"PSISOIMG": 0x400, b"PSTITLEIMG": 0x200}
 # Sony's own PS1 Classics (bought on PSN) have their discs encrypted (PGD) at
 # that spot; PCSX-ReARMed can't read them (2026-12-01: CHRONO TRIGGER®, Mega
 # Man® X4, Metal Gear™ Solid and two more failed to load).
@@ -128,7 +128,7 @@ def is_ps1_eboot(path: Path) -> bool:
         psar = struct.unpack_from("<I", head, 36)[0]  # DATA.PSAR
         f.seek(psar)
         sig = f.read(10)
-        plain_at = next((at for s, at in _PS1_EBOOT.items() if sig.startswith(s)), None)
+        plain_at = next((at for s, at in _PS1_PLAIN_AT.items() if sig.startswith(s)), None)
         if plain_at is None:
             return False
         f.seek(psar + plain_at)
