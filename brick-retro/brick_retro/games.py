@@ -88,7 +88,13 @@ SYSTEMS = (
 # link_eboots hard-links each into the psx folder under its title, so each game
 # has its own name for the menu, the thumbnails and its save.
 EBOOTS = "psp-eboots"
-_PS1_EBOOT = (b"PSISOIMG", b"PSTITLEIMG")  # one disc, several discs
+# DATA.PSAR's signature for one disc and for several, and where each keeps its
+# first plain data: the disc's header, or the table of where each disc starts.
+_PS1_EBOOT = {b"PSISOIMG": 0x400, b"PSTITLEIMG": 0x200}
+# Sony's own PS1 Classics (bought on PSN) have their discs encrypted (PGD) at
+# that spot; PCSX-ReARMed can't read them (2026-12-01: CHRONO TRIGGER®, Mega
+# Man® X4, Metal Gear™ Solid and two more failed to load).
+_ENCRYPTED = b"\0PGD"
 
 
 def pbp_title(path: Path) -> str:
@@ -113,13 +119,20 @@ def pbp_title(path: Path) -> str:
 
 
 def is_ps1_eboot(path: Path) -> bool:
-    """A PBP whose data is a PlayStation disc image (or several)."""
+    """A PBP whose data is a PlayStation disc image (or several) that the
+    core can read: made by popstation and the like, not encrypted by Sony."""
     with path.open("rb") as f:
         head = f.read(40)
         if len(head) < 40 or head[:4] != b"\0PBP":
             return False
-        f.seek(struct.unpack_from("<I", head, 36)[0])  # DATA.PSAR
-        return f.read(10).startswith(_PS1_EBOOT)
+        psar = struct.unpack_from("<I", head, 36)[0]  # DATA.PSAR
+        f.seek(psar)
+        sig = f.read(10)
+        plain_at = next((at for s, at in _PS1_EBOOT.items() if sig.startswith(s)), None)
+        if plain_at is None:
+            return False
+        f.seek(psar + plain_at)
+        return f.read(len(_ENCRYPTED)) != _ENCRYPTED
 
 
 def safe_name(title: str, fallback: str) -> str:
