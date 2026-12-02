@@ -29,7 +29,7 @@ class FindBuilds(unittest.TestCase):
         self.addCleanup(d.cleanup)
         self.state = f"{d.name}/seen"
 
-    def poll(self, heads, pins=None, hub=None):
+    def poll(self, heads, pins=None, hub=None, options=()):
         pins = {"main": MAIN, **(pins or {})}
         hub = hub or {}
         calls = []
@@ -42,7 +42,7 @@ class FindBuilds(unittest.TestCase):
         with (mock.patch.object(fb, "heads", return_value=heads),
               mock.patch.object(fb, "pinned", side_effect=lambda _, ref: pins[ref]),
               mock.patch.object(fb, "on_hub", side_effect=on_hub),
-              mock.patch.object(sys, "argv", ["find-builds", self.state, *ARGS]),
+              mock.patch.object(sys, "argv", ["find-builds", self.state, *options, *ARGS]),
               contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
             code = fb.main()
         return code, out.getvalue().splitlines(), err.getvalue(), calls
@@ -74,6 +74,43 @@ class FindBuilds(unittest.TestCase):
         code, lines, _, calls = self.poll({"feature/x": A})
         self.assertEqual((code, lines, calls), (0, [], []))
         self.assertEqual(len(self.poll({"feature/x": B})[1]), 2)
+
+    def limited(self, heads, day="2026-12-02", ignore=False):
+        """A poll with wigle-sync held to 2 builds a day, on day (New York)."""
+        options = ["--ledger", self.ledger, "--daily", f"{SYNC}=2", *(["--ignore-daily-limit"] if ignore else [])]
+        with mock.patch.object(fb, "today", return_value=fb.date.fromisoformat(day)):
+            return self.poll(heads, options=options)
+
+    @property
+    def ledger(self):
+        return self.state + ".ledger"
+
+    def test_an_image_over_its_daily_limit_waits_for_tomorrow(self):
+        C = "c" * 40
+        for head in (A, B):
+            self.limited({"feature/x": head})
+        code, lines, err, _ = self.limited({"feature/x": C})
+        self.assertEqual(code, 0)
+        self.assertEqual(lines, [f"{CONSOLE} dev-{C[:12]} {C}"])  # wigle-console has no limit
+        self.assertIn(f"{SYNC}:dev-{C[:12]}: 2 builds today, the daily limit is 2", err)
+        self.assertNotIn(f"{SYNC}:dev-{C[:12]}@{C}", Path(self.state).read_text())  # asked for again
+        self.assertEqual(self.limited({"feature/x": C})[1], [])  # still today: still held
+        code, lines, _, _ = self.limited({"feature/x": C}, day="2026-12-03")
+        self.assertEqual(lines, [f"{SYNC} dev-{C[:12]} {C}"])
+
+    def test_ignoring_the_daily_limit_builds_and_still_counts(self):
+        C = "c" * 40
+        for head in (A, B):
+            self.limited({"feature/x": head})
+        lines = self.limited({"feature/x": C}, ignore=True)[1]
+        self.assertIn(f"{SYNC} dev-{C[:12]} {C}", lines)
+        self.assertEqual(sum(f" {SYNC} " in line for line in Path(self.ledger).read_text().splitlines()), 3)
+
+    def test_the_ledger_keeps_two_days(self):
+        Path(self.ledger).write_text(f"2026-11-29 {SYNC} 0.1.0 {A}\n2026-12-01 {SYNC} 0.1.1 {A}\n")
+        self.limited({"feature/x": B})
+        days = [line.split()[0] for line in Path(self.ledger).read_text().splitlines()]
+        self.assertEqual(days, ["2026-12-01", "2026-12-02"])
 
     def test_a_quiet_repo_never_asks_docker_hub(self):
         self.assertEqual(self.poll({})[3], [])

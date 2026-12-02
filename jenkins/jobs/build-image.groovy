@@ -38,7 +38,8 @@ pipeline {
                     def got = checkoutForBuild(params.IMAGE, params.REF, 'src')
                     def revision = got[0]
                     def epoch = got[1]
-                    def digest = buildImage(params.IMAGE, params.TAG, 'src', revision, epoch, params.PUSH)
+                    def platforms = brickImages()[params.IMAGE].platforms ?: 'linux/amd64,linux/arm64'
+                    def digest = buildImage(params.IMAGE, params.TAG, 'src', revision, epoch, params.PUSH, false, platforms)
                     echo "build-image: ${params.IMAGE}:${params.TAG} = ${digest} (from ${revision})"
                 }
             }

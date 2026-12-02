@@ -13,8 +13,17 @@ pipeline {
             steps {
                 script {
                     def problems = []
+                    def today = ''
+                    container('tools') {
+                        today = sh(script: 'TZ=America/New_York date +%a', returnStdout: true).trim()
+                    }
                     // One at a time: a no-cache build is a few CPU-minutes on bricktop.
                     for (image in brickImages().findAll { it.value.verify != false }.keySet().sort()) {
+                        def on = brickImages()[image].verifyOn
+                        if (on && on != today) {
+                            echo "verify-images: ${image} only on ${on}s"
+                            continue
+                        }
                         def info = ''
                         container('tools') {
                             info = sh(script: "/usr/share/brick-jenkins/bin/hub-image-info --kv '${image}'", returnStdout: true).trim()

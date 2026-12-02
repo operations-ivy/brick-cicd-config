@@ -14,7 +14,11 @@
 // argument the tag is passed in; values, the file a branch names its tag in
 // (build-branches builds every branch's, not just feature/ and release/);
 // verify: false, left out of verify-images (it installs packages and
-// downloads, so it can't rebuild to the same digest).
+// downloads, so it can't rebuild to the same digest); verifyOn, the one day
+// of the week (date +%a, America/New_York) verify-images rebuilds it, not
+// every night; platforms, BuildKit's list for it (default amd64 and arm64);
+// dailyLimit, how many builds build-branches starts for it a day (New York
+// days; build-branches' IGNORE_DAILY_LIMIT, or build-image by hand, skips it).
 def brickImages() {
     return [
         'whitepatrick/wigle-sync':    [repo: 'wigle-sync', dockerfile: 'Dockerfile'],
@@ -24,7 +28,10 @@ def brickImages() {
         'whitepatrick/overwatch':     [repo: 'overwatch', dockerfile: 'Dockerfile'],
         'whitepatrick/presto-photos': [repo: 'presto', dockerfile: 'Dockerfile'],
         'whitepatrick/brick-games':   [repo: 'brick-games', dockerfile: 'Dockerfile'],
-        'whitepatrick/lidlesseye-watch': [repo: 'lidlesseye-watch', dockerfile: 'Dockerfile'],
+        // amd64 only: it runs on bricktop's GPU alone, and its arm64 half
+        // (3.6 GB, built under QEMU) doubled an hour-long build (2026-12-02).
+        'whitepatrick/lidlesseye-watch': [repo: 'lidlesseye-watch', dockerfile: 'Dockerfile',
+                                          platforms: 'linux/amd64', dailyLimit: 2, verifyOn: 'Sun'],
         'whitepatrick/ha-shopping':   [repo: 'ha-shopping', dockerfile: 'Dockerfile'],
         'whitepatrick/brick-jenkins': [repo: 'brick-cicd-config', dockerfile: 'Dockerfile', context: 'jenkins',
                                        tagArg: 'BRICK_JENKINS_TAG', values: 'jenkins/values.yaml', verify: false],
