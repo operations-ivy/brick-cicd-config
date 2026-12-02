@@ -51,6 +51,9 @@ cp "$here/brick-status.service" "$here/brick-plasma.service" "$here/brick-deploy
     "$here/brick-wifi-watchdog.service" "$here/brick-wifi-watchdog.timer" \
     ~/.config/systemd/user/
 cp "$here/labwc-autostart" ~/.config/labwc/autostart
+# The audio's smallest block (pipewire-quantum.conf): 1024 samples, no dropouts.
+mkdir -p ~/.config/pipewire/pipewire.conf.d
+cp "$here/pipewire-quantum.conf" ~/.config/pipewire/pipewire.conf.d/90-brick9000-quantum.conf
 # A full-screen game handed straight to the display (direct scanout) makes
 # the vc4 HDMI output re-sync every few seconds: black screen, the panel's
 # HDMI badge. Always composite instead (labwc reads this at login).
