@@ -1,0 +1,16 @@
+# brick1982's speaker pops when a sound starts (brick-cicd-config#192): the
+# MAX98357A amp's SD pin isn't wired, so it's always on and pops whenever
+# the I2S clock starts or stops, and Chromium opens the device for each
+# sound and closes it after a few seconds of quiet. This plays silence into
+# the shared dmix device ("amp" in /etc/asound.conf) all the time, so the
+# clock never stops; the panel's sounds mix over it. About 2% of one core.
+[Unit]
+Description=Hold brick1982's speaker open with silence (no pop as a sound starts)
+
+[Service]
+ExecStart=/usr/bin/aplay -q -D amp -t raw -f S16_LE -r 48000 -c 2 /dev/zero
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
