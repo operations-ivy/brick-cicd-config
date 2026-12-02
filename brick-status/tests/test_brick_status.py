@@ -2758,7 +2758,6 @@ class LampReadTest(unittest.TestCase):
         ha.read.assert_called_once_with("light.lamp")
 
 
-
 class CameraWatchTest(unittest.TestCase):
     """cameras.battery and CameraWatch: the Ring cameras' batteries for the board."""
 
@@ -2791,6 +2790,7 @@ class CameraWatchTest(unittest.TestCase):
         cams = checks.board_config().get("cameras")
         self.assertEqual([(c["name"], c["battery"]) for c in cams],
                          [("FRONT", "sensor.front_battery"), ("BACK", "sensor.backdoor_battery")])
+
 
 class RecentBuildsTest(unittest.TestCase):
     """checks.recent_builds: the recent-builds screen (off the buttons since #173)."""
