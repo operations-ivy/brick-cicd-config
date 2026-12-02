@@ -5,6 +5,8 @@
 # is what stays here: node-exporter, brick-units' report of failed user units,
 # and brick-deploy.timer, which keeps this clone up to date from GitHub
 # (brick-units and the deploys' metrics run from it).
+# speaker-hold.service plays silence into the speaker all the time, so it
+# never pops as a sound starts (#192).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -15,7 +17,8 @@ if [ ! -f ~/.config/brick-cicd-config/env ]; then
     printf 'BRICK_DEPLOY_BRANCH=%s\n' "${branch:-main}" >~/.config/brick-cicd-config/env
 fi
 cp "$here/brick-deploy.service" "$here/brick-deploy.timer" \
-    "$here/brick-units.service" "$here/brick-units.timer" ~/.config/systemd/user/
+    "$here/brick-units.service" "$here/brick-units.timer" \
+    "$here/speaker-hold.service" ~/.config/systemd/user/
 
 # brick1982/deploy runs scripts/test: brick-plasma's tests load its YAML, and the
 # services log through structlog.
@@ -52,4 +55,6 @@ sudo rm -rf /usr/local/share/brick-arena
 sudo loginctl enable-linger "$USER"
 systemctl --user daemon-reload
 systemctl --user enable --now brick-deploy.timer brick-units.timer
+# The speaker's silence stream (speaker-hold.service, #192).
+systemctl --user enable --now speaker-hold.service
 echo "brick1982 host tooling installed (the panel: ~/rpi_lcars/deploy/install.sh)."
