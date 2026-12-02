@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Print the images pushed branches ask for, one `image tag commit` per line.
 
-    find-builds STATE [--statuses FILE] whitepatrick/wigle-sync=wigle-sync ...
+    find-builds STATE [--statuses FILE] [--ledger FILE [--daily IMAGE=N ...] [--ignore-daily-limit]]
+        whitepatrick/wigle-sync=wigle-sync ...
         whitepatrick/brick-jenkins=brick-cicd-config:jenkins/values.yaml
 
 On each app repo (from the image=repo arguments):
@@ -24,6 +25,12 @@ new commit instead of repeating every poll, and a quiet repo costs one
 
 A release whose tag was built from another commit can't be built (tags are
 never reused): exit 4 and say so on stderr, once.
+
+--daily IMAGE=N (repeatable) holds an image to N builds a day, New York
+days, counted in --ledger FILE (one `date image tag commit` line a build it
+asked for; two days kept). One over the limit is held back: said on
+stderr, and left out of STATE so a poll tomorrow asks for it.
+--ignore-daily-limit asks for it anyway (and still counts it).
 """
 
 import os
@@ -32,12 +39,16 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from collections import Counter
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 GITHUB = "https://github.com/operations-ivy"
 HUB_INFO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hub-image-info")
 TAG = re.compile(r"-\s+name:\s*(\S+)\s*\n\s+newTag:\s*(\S+)")
 VALUES_TAG = re.compile(r'^    tag: "([A-Za-z0-9][A-Za-z0-9._-]{0,127})"$', re.M)
 MISSING = 3
+DAY = ZoneInfo("America/New_York")  # whose day a daily limit counts
 
 
 def heads(repo: str, every: bool = False) -> dict[str, str]:
@@ -125,12 +136,76 @@ def find(repos: dict[str, list[tuple[str, str | None]]], seen: set[str]):
     return builds, statuses, keep, clash
 
 
+def today() -> date:
+    return datetime.now(DAY).date()
+
+
+def read_ledger(path: str | None) -> list[list[str]]:
+    """The ledger's lines (date image tag commit), the last two days' only."""
+    if not path:
+        return []
+    keep = (today() - timedelta(days=1)).isoformat()
+    try:
+        with open(path) as f:
+            rows = (line.split() for line in f)
+            return [row for row in rows if row and row[0] >= keep]
+    except FileNotFoundError:
+        return []
+
+
+Build = tuple[str, str, str]  # image, tag, commit
+
+
+def limit(builds: list[Build], ledger: list[list[str]], daily: dict[str, int],
+          ignore: bool) -> tuple[list[Build], list[list[str]], list[Build]]:
+    """(the builds the daily limits allow, the ledger with them in, the ones held)."""
+    day = today().isoformat()
+    counts = Counter((row[0], row[1]) for row in ledger)
+    allowed, held, ledger = [], [], list(ledger)
+    for image, tag, commit in builds:
+        cap = daily.get(image)
+        if cap is not None and counts[day, image] >= cap and not ignore:
+            print(f"{image}:{tag}: {counts[day, image]} builds today, the daily limit is {cap}: "
+                  "held until tomorrow (or build-branches with IGNORE_DAILY_LIMIT)", file=sys.stderr)
+            held.append((image, tag, commit))
+            continue
+        if cap is not None:
+            counts[day, image] += 1
+            ledger.append([day, image, tag, commit])
+        allowed.append((image, tag, commit))
+    return allowed, ledger, held
+
+
+def write_rows(path: str, rows) -> None:
+    """Rows of words as lines, swapped in whole (a killed run leaves the old file)."""
+    with open(path + ".new", "w") as f:
+        f.writelines(" ".join(row) + "\n" for row in rows)
+    os.replace(path + ".new", path)
+
+
 def main() -> int:
     args = sys.argv[1:]
     state, args = args[0], args[1:]
-    statuses_file = None
-    if args[:1] == ["--statuses"]:
-        statuses_file, args = args[1], args[2:]
+    statuses_file = ledger_file = None
+    daily: dict[str, int] = {}
+    ignore = False
+    try:
+        while args[:1] and args[0].startswith("--"):
+            match args[0]:
+                case "--statuses":
+                    statuses_file, args = args[1], args[2:]
+                case "--ledger":
+                    ledger_file, args = args[1], args[2:]
+                case "--daily":
+                    image, _, n = args[1].partition("=")
+                    daily[image], args = int(n), args[2:]
+                case "--ignore-daily-limit":
+                    ignore, args = True, args[1:]
+                case other:
+                    raise ValueError(f"unknown option {other}")
+    except (IndexError, ValueError) as e:
+        print(f"find-builds: bad options ({e or 'a value missing'})", file=sys.stderr)
+        return 2
     repos = {}
     for arg in args:
         image, _, where = arg.partition("=")
@@ -147,6 +222,10 @@ def main() -> int:
         # GitHub or Docker Hub having a moment: nothing this time, try again next poll.
         print(f"find-builds: {e}", file=sys.stderr)
         return 0
+    builds, ledger, held = limit(builds, read_ledger(ledger_file), daily, ignore)
+    keep -= {f"{image}:{tag}@{commit}" for image, tag, commit in held}  # asked for again next poll
+    if ledger_file:
+        write_rows(ledger_file, ledger)
     with open(state, "w") as f:  # only what's still a branch head, so it can't grow
         f.write("\n".join(sorted(keep)) + "\n")
     if statuses_file:

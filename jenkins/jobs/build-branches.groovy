@@ -7,6 +7,12 @@
 pipeline {
     agent none
     options { disableConcurrentBuilds(); timestamps(); timeout(time: 3, unit: 'HOURS') }
+    // An image's dailyLimit (build.groovy) holds its builds back for the rest
+    // of the day; Build with Parameters and this ticked starts them anyway.
+    parameters {
+        booleanParam(name: 'IGNORE_DAILY_LIMIT', defaultValue: false,
+                     description: 'Build what is waiting even if an image has had its builds for today')
+    }
     stages {
         stage('Find') {
             agent { label 'built-in' }
@@ -14,13 +20,19 @@ pipeline {
                 script {
                     def images = brickImages().collect { image, entry ->
                         "'${image}=${entry.repo}${entry.values ? ':' + entry.values : ''}'" }.join(' ')
+                    def limits = brickImages().findAll { it.value.dailyLimit }.collect { image, entry ->
+                        "--daily '${image}=${entry.dailyLimit}'" }.join(' ')
+                    if (params.IGNORE_DAILY_LIMIT) {
+                        limits += ' --ignore-daily-limit'
+                    }
                     here = pwd()
                     // Exit 4: a release's tag is taken; it's named above, the rest still builds.
                     def out = "${pwd()}/wanted"
                     // Last poll's statuses must not post again (a stale pending over a success).
                     sh "rm -f '${pwd()}/statuses'"
                     def status = sh(script: "/usr/share/brick-jenkins/bin/find-builds '${pwd()}/seen' " +
-                                            "--statuses '${pwd()}/statuses' ${images} > '${out}'",
+                                            "--statuses '${pwd()}/statuses' --ledger '${pwd()}/ledger' " +
+                                            "${limits} ${images} > '${out}'",
                                     returnStatus: true)
                     sh "/usr/share/brick-jenkins/bin/github-status '${pwd()}/status-queue' '${pwd()}/statuses'"
                     if (status == 4) {
