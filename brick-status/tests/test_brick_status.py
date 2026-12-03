@@ -2839,6 +2839,23 @@ class CameraWatchTest(unittest.TestCase):
         kafka.take(b"sensor.x", None)
         self.assertEqual(kafka.readings, {"sensor.front_battery": None})
 
+    def test_run_takes_records_and_goes_live_when_the_brokers_answer(self):
+        from brick_status import cameras
+        record = mock.Mock(**{"error.return_value": None, "key.return_value": b"sensor.front_battery",
+                              "value.return_value": b'{"state": "21"}'})
+        refused = mock.Mock(**{"error.return_value": "SASL authentication failed"})
+        consumer = mock.Mock()
+        consumer.poll.side_effect = [record, refused, None, StopIteration]
+        names = {"Consumer": mock.Mock(return_value=consumer), "TopicPartition": mock.Mock(),
+                 "OFFSET_BEGINNING": -2, "KafkaException": RuntimeError}
+        kafka = cameras.KafkaBatteries({}, "home-assistant.batteries", check_seconds=0)
+        with mock.patch.multiple(cameras, create=True, **names), capture_logs() as logs:
+            with self.assertRaises(StopIteration):
+                kafka.run()
+        self.assertEqual(kafka.readings, {"sensor.front_battery": 21})
+        self.assertTrue(kafka.live())
+        self.assertIn("kafka error", [e["event"] for e in logs])
+
     def test_never_answered_is_not_live(self):
         kafka, _ = self.kafka({}, live=False)
         self.assertFalse(kafka.live())

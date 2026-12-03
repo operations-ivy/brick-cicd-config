@@ -97,10 +97,12 @@ class KafkaBatteries:
         if not key:
             return
         entity = key.decode()
+        readings = dict(self.readings)  # a copy, swapped in whole: no lock
         if value is None:  # a tombstone: the sensor is gone
-            self.readings = {e: v for e, v in self.readings.items() if e != entity}
+            readings.pop(entity, None)
         else:
-            self.readings = {**self.readings, entity: reading(value)}
+            readings[entity] = reading(value)
+        self.readings = readings
 
     def answered(self) -> None:
         if not self.live():
@@ -110,11 +112,14 @@ class KafkaBatteries:
     def run(self) -> None:
         consumer = Consumer(self.config)
         consumer.assign([TopicPartition(self.topic, 0, OFFSET_BEGINNING)])
-        checked = None
+        checked = float("-inf")
         while True:
-            if (message := consumer.poll(5.0)) is not None and not message.error():
-                self.take(message.key(), message.value())
-            if checked is None or self.clock() - checked >= self.check_seconds:
+            if (message := consumer.poll(5.0)) is not None:
+                if error := message.error():  # a refused password or ACL shows here
+                    log.warning("kafka error", topic=self.topic, error=str(error))
+                else:
+                    self.take(message.key(), message.value())
+            if self.clock() - checked >= self.check_seconds:
                 checked = self.clock()
                 try:  # the brokers answering, not only a quiet topic
                     consumer.get_watermark_offsets(TopicPartition(self.topic, 0), timeout=10)
