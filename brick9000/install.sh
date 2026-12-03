@@ -11,6 +11,16 @@ here=$(cd "$(dirname "$0")" && pwd)
 # batteries from Kafka (brick_status/cameras.py).
 sudo apt-get install -y python3-evdev python3-libgpiod python3-yaml python3-structlog avahi-utils \
     python3-confluent-kafka
+# brick-observe, for the notification bus' events (brick_status/bus.py): one
+# pure-Python package at a pinned tag, into the user's site-packages. Its
+# dependencies (structlog, confluent-kafka) come from apt above, hence
+# --no-deps; --break-system-packages because Debian marks its Python as
+# externally managed (PEP 668), and --user keeps it out of the system's.
+brick_observe=v0.2.0
+if [ "$(python3 -c 'import brick_observe; print("v" + brick_observe.__version__)' 2>/dev/null)" != "$brick_observe" ]; then
+    python3 -m pip install --user --break-system-packages --no-deps --quiet \
+        "git+https://github.com/operations-ivy/brick-observe.git@$brick_observe"
+fi
 # The overview's CRT window plays these in turn (README, "brick-status").
 sudo apt-get install -y cmatrix chafa
 # RetroArch's menu uses the board's typeface (retroarch/retroarch.cfg).

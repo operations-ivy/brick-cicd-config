@@ -18,7 +18,7 @@ from pathlib import Path
 import structlog
 
 from . import board_metrics as bm
-from . import (cameras, check, checks, host, lamp, lights, logs, night_shift, notify, party, party_sound, shipped,
+from . import (bus, cameras, check, checks, host, lamp, lights, logs, night_shift, notify, party, party_sound, shipped,
                side, since, units, web)
 from .board import ACTIVE, QUIET, Board
 from .config import (BUTTON_ACTIONS, BUTTON_KEYS, CRT_BUTTON, KEY_CHECK_SIDE, KEY_LAMP, KEY_LEFT, KEY_PARTY,
@@ -66,6 +66,7 @@ def poll(settings: Settings, status: Status, wake: threading.Event) -> None:
     state = Path(settings.notify_dir)
     pager = notify.Pager(state / "notify.json", state / "incidents.jsonl")
     ntfy = ntfy_from(settings)
+    announcer = bus.start(settings, state)
     clock = since.Since(state / "anomalies-since.json")
     warm = since.TempWarnings()
     own_deploy = shipped.self_deploy(host=hostname.split(".")[0])  # every deploy restarts brick-status
@@ -95,8 +96,10 @@ def poll(settings: Settings, status: Status, wake: threading.Event) -> None:
                 since.anomaly_keys(summary, vitals, host_state, hostname), time.time())
             status.set(summary, host_state, vitals)
             wake.set()
-            pager.observe(*notify.find_problems(summary, internet, vitals), time.time(),
-                          lambda problem: notify.facts(problem, summary, vitals))
+            problems = notify.find_problems(summary, internet, vitals)
+            pager.observe(*problems, time.time(), lambda problem: notify.facts(problem, summary, vitals))
+            if announcer is not None:
+                bm.BUS_EVENTS.inc(announcer.observe(*problems, time.time()))
             if notify.paused(settings.pages_paused_file):
                 bm.PAGES.inc(notify.hold(pager), result="paused")
             elif internet:  # otherwise each send would stall the poll until it timed out
