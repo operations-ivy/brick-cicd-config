@@ -8,7 +8,7 @@ import unittest.mock
 from pathlib import Path
 from types import SimpleNamespace
 
-from brick_status import bus, notify
+from brick_status import bus, bus_view, notify
 from brick_status.notify import Problem
 
 # Not notify.HOLDS: shorter, and upnp's 0 is what test_no_hold_is_critical_at_once needs.
@@ -112,12 +112,8 @@ class StartTest(unittest.TestCase):
             self.assertIsNone(bus.start(self.settings(kafka_password="x"), self.dir))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 # The board's view of the bus (bus_view.py).
-from brick_status import bus_view  # noqa: E402
 
 
 def wire(**fields):
@@ -204,3 +200,7 @@ class BusViewStartTest(unittest.TestCase):
         settings = SimpleNamespace(kafka_password="", kafka_bootstrap="k:1", kafka_user="brick-status",
                                    kafka_ca_file="", bus_topic="notifications")
         self.assertIsNone(bus_view.start(settings))
+
+
+if __name__ == "__main__":
+    unittest.main()

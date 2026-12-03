@@ -71,9 +71,9 @@ class FiringEvents:
         self._answered_at = self.clock()
 
     def run(self) -> None:
-        partition = cameras.TopicPartition(self.topic, 0)  # the topic has one
+        partition = cameras.TopicPartition(self.topic, 0, cameras.OFFSET_BEGINNING)  # the topic has one
         consumer = cameras.Consumer(self.config)
-        consumer.assign([cameras.TopicPartition(self.topic, 0, cameras.OFFSET_BEGINNING)])
+        consumer.assign([partition])
         checked = float("-inf")
         while True:
             if (message := consumer.poll(5.0)) is not None:
@@ -120,7 +120,7 @@ class BusView:
         self._subs: list = []
         self._read_at = float("-inf")
 
-    def _rules(self) -> list:
+    def _subscriptions(self) -> list:
         if self.clock() - self._read_at >= RULES_SECONDS:
             self._read_at = self.clock()
             try:
@@ -131,7 +131,7 @@ class BusView:
         return self._subs
 
     def get(self) -> dict:
-        subs = self._rules()
+        subs = self._subscriptions()
         shown = [e for e in self.events.firing.values()
                  if (sub := brick_notify.match(subs, e)) is not None and sub.action == SHOW]
         return {"live": self.events.live(),
