@@ -532,7 +532,7 @@ a game is open.
 Under the lamp and the speaker, the Ring cameras' batteries (`board.yaml`'s
 `cameras`, `cameras.py`): amber under 25 %, red under 10 %. Home Assistant
 writes each battery change to Kafka's `home-assistant.batteries`, and the board
-reads it over the cluster's LAN listener (`brick2000.local:31090`, TLS and the
+reads it over the cluster's LAN listener (`brick2000.local:31090,bricktop.local:31090`, TLS and the
 `brick-status` KafkaUser's SCRAM password), so a change shows at once. Run
 `brick9000/kafka-credentials` on the laptop to put the password and the
 cluster CA on brick9000 (again after Strimzi renews the CA, next October

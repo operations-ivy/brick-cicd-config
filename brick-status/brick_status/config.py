@@ -97,7 +97,9 @@ class Settings:
     # (cameras.py), over the cluster's LAN listener: TLS from the cluster CA
     # and the brick-status KafkaUser's password (both put on brick9000 by
     # brick9000/kafka-credentials). No password: Home Assistant is polled.
-    kafka_bootstrap: str = "brick2000.local:31090"
+    # Both hosts with Kafka nodes (brick-k8s-config kafka/kafka.yaml): either
+    # answers while the other is down.
+    kafka_bootstrap: str = "brick2000.local:31090,bricktop.local:31090"
     kafka_topic: str = "home-assistant.batteries"
     kafka_user: str = "brick-status"
     kafka_password: str = ""
