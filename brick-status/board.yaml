@@ -11,7 +11,9 @@ hidden_jobs:
 
 # The Ring cameras' batteries, a line each in the LAMP · SPEAKER · RING tile
 # (cameras.py): the name the board shows, and the camera's battery sensor in
-# Home Assistant (the Ring integration). Read every 5 minutes.
+# Home Assistant (the Ring integration). Read from Kafka's
+# home-assistant.batteries as they change; from Home Assistant every minute
+# while Kafka can't be reached or has no reading for one.
 cameras:
   - name: FRONT
     battery: sensor.front_battery

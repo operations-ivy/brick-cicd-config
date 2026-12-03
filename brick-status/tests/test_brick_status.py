@@ -1720,8 +1720,10 @@ class JenkinsJobsTest(unittest.TestCase):
     def test_test_pod_has_the_python_packages(self):
         # test-brick-cicd-config runs the tests in this image, so every Python
         # package brick9000 installs must be in it too, except the hardware
-        # ones the tests stub. structlog was missing (test-all #48).
-        hardware = {"python3-evdev", "python3-libgpiod"}
+        # ones the tests stub, and confluent-kafka: cameras.py imports it
+        # only if it's there and no test needs it. structlog was missing
+        # (test-all #48).
+        hardware = {"python3-evdev", "python3-libgpiod", "python3-confluent-kafka"}
         installed = set(re.findall(r"python3-[\w-]+", (BRICK9000 / "install.sh").read_text()))
         dockerfile = (JENKINS / "Dockerfile").read_text()
         packages = set(re.findall(r"python3-[\w-]+", dockerfile))
@@ -2784,7 +2786,92 @@ class CameraWatchTest(unittest.TestCase):
             watch = cameras.CameraWatch(self.ha({"sensor.front_battery": {"state": "22"}}), str(board))
             self.assertEqual(watch.get(), [])
             watch.refresh()
-        self.assertEqual(watch.get(), [{"name": "FRONT", "battery": 22}, {"name": "BACK", "battery": None}])
+        self.assertEqual(watch.get(), [{"name": "FRONT", "battery": 22, "via": "ha"},
+                                       {"name": "BACK", "battery": None, "via": "ha"}])
+
+    def kafka(self, readings, live=True):
+        from brick_status import cameras
+        now = [100.0]
+        kafka = cameras.KafkaBatteries({}, "home-assistant.batteries", clock=lambda: now[0])
+        for entity, state in readings.items():
+            kafka.take(entity.encode(), json.dumps({"entity_id": entity, "state": state}).encode())
+        if live:
+            kafka.answered()
+        return kafka, now
+
+    def watch(self, kafka, states):
+        from brick_status import cameras
+        watch = cameras.CameraWatch(self.ha(states), kafka=kafka)
+        with mock.patch.object(checks, "board_config", return_value={"cameras": [
+                {"name": "FRONT", "battery": "sensor.front_battery"},
+                {"name": "BACK", "battery": "sensor.backdoor_battery"}]}):
+            watch.refresh()
+        return watch
+
+    def test_kafka_reading_wins_and_home_assistant_fills_in(self):
+        kafka, _ = self.kafka({"sensor.front_battery": "21"})
+        ha_states = {"sensor.front_battery": {"state": "99"}, "sensor.backdoor_battery": {"state": "48"}}
+        watch = self.watch(kafka, ha_states)
+        self.assertEqual(watch.get(), [{"name": "FRONT", "battery": 21, "via": "kafka"},
+                                       {"name": "BACK", "battery": 48, "via": "ha"}])
+        polled = [c.args[0] for c in watch.ha.state.call_args_list]
+        self.assertEqual(polled, ["sensor.backdoor_battery"])  # not the one Kafka has
+
+    def test_a_change_in_kafka_shows_at_once(self):
+        kafka, _ = self.kafka({"sensor.front_battery": "21"})
+        watch = self.watch(kafka, {})
+        kafka.take(b"sensor.front_battery", b'{"state": "100"}')
+        self.assertEqual(watch.get()[0]["battery"], 100)
+
+    def test_kafka_gone_quiet_falls_back_to_home_assistant(self):
+        kafka, now = self.kafka({"sensor.front_battery": "21"})
+        now[0] += kafka.live_seconds + 1
+        self.assertFalse(kafka.live())
+        watch = self.watch(kafka, {"sensor.front_battery": {"state": "20"}})
+        self.assertEqual(watch.get()[0], {"name": "FRONT", "battery": 20, "via": "ha"})
+
+    def test_records_unavailable_tombstones_and_junk(self):
+        kafka, _ = self.kafka({"sensor.front_battery": "unavailable"})
+        self.assertEqual(kafka.readings, {"sensor.front_battery": None})
+        kafka.take(b"sensor.x", b"not json")
+        kafka.take(None, b'{"state": "5"}')  # no key: ignored
+        self.assertEqual(kafka.readings, {"sensor.front_battery": None, "sensor.x": None})
+        kafka.take(b"sensor.x", None)
+        self.assertEqual(kafka.readings, {"sensor.front_battery": None})
+
+    def test_run_takes_records_and_goes_live_when_the_brokers_answer(self):
+        from brick_status import cameras
+        record = mock.Mock(**{"error.return_value": None, "key.return_value": b"sensor.front_battery",
+                              "value.return_value": b'{"state": "21"}'})
+        refused = mock.Mock(**{"error.return_value": "SASL authentication failed"})
+        consumer = mock.Mock()
+        consumer.poll.side_effect = [record, refused, None, StopIteration]
+        names = {"Consumer": mock.Mock(return_value=consumer), "TopicPartition": mock.Mock(),
+                 "OFFSET_BEGINNING": -2, "KafkaException": RuntimeError}
+        kafka = cameras.KafkaBatteries({}, "home-assistant.batteries", check_seconds=0)
+        with mock.patch.multiple(cameras, create=True, **names), capture_logs() as logs:
+            with self.assertRaises(StopIteration):
+                kafka.run()
+        self.assertEqual(kafka.readings, {"sensor.front_battery": 21})
+        self.assertTrue(kafka.live())
+        self.assertIn("kafka error", [e["event"] for e in logs])
+
+    def test_never_answered_is_not_live(self):
+        kafka, _ = self.kafka({}, live=False)
+        self.assertFalse(kafka.live())
+
+    def test_kafka_config_is_tls_and_scram(self):
+        from brick_status import cameras
+        c = cameras.kafka_config("brick2000.local:31090", "brick-status", "pw", "/ca.crt")
+        self.assertEqual((c["security.protocol"], c["sasl.mechanisms"], c["ssl.ca.location"], c["enable.auto.commit"]),
+                         ("SASL_SSL", "SCRAM-SHA-512", "/ca.crt", False))
+
+    def test_kafka_settings_from_the_environment(self):
+        with mock.patch.dict(os.environ, {"BRICK_STATUS_KAFKA_PASSWORD": "pw",
+                                          "BRICK_STATUS_KAFKA_BOOTSTRAP": "h:1"}):
+            s = Settings.from_env()
+        self.assertEqual((s.kafka_password, s.kafka_bootstrap, s.kafka_user, s.kafka_topic),
+                         ("pw", "h:1", "brick-status", "home-assistant.batteries"))
 
     def test_checked_in_board_yaml_names_both_ring_cameras(self):
         cams = checks.board_config().get("cameras")

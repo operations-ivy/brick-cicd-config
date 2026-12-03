@@ -93,6 +93,15 @@ class Settings:
     ha_url: str = "https://homeassistant.brick.nozdormu.cloud"
     ha_token: str = ""
     lamp_file: str = ""
+    # The Ring cameras' batteries from Kafka's home-assistant.batteries
+    # (cameras.py), over the cluster's LAN listener: TLS from the cluster CA
+    # and the brick-status KafkaUser's password (both put on brick9000 by
+    # brick9000/kafka-credentials). No password: Home Assistant is polled.
+    kafka_bootstrap: str = "brick2000.local:31090"
+    kafka_topic: str = "home-assistant.batteries"
+    kafka_user: str = "brick-status"
+    kafka_password: str = ""
+    kafka_ca_file: str = os.path.expanduser("~/.config/brick-status/kafka-ca.crt")
     board_file: str = ""  # board.yaml: hidden_jobs (checks.hidden_jobs)
     webhook_secret_file: str = os.path.expanduser("~/.config/brick-jenkins/secrets/webhook_secret")
     # Plasma LED slot (0-9, 4 LEDs each) for each of the six buttons, in
@@ -163,6 +172,11 @@ class Settings:
         s.ha_url = env("BRICK_STATUS_HA_URL", s.ha_url).rstrip("/")
         s.ha_token = env("BRICK_STATUS_HA_TOKEN", s.ha_token)
         s.lamp_file = env("BRICK_STATUS_LAMP_FILE", s.lamp_file)
+        s.kafka_bootstrap = env("BRICK_STATUS_KAFKA_BOOTSTRAP", s.kafka_bootstrap)
+        s.kafka_topic = env("BRICK_STATUS_KAFKA_TOPIC", s.kafka_topic)
+        s.kafka_user = env("BRICK_STATUS_KAFKA_USER", s.kafka_user)
+        s.kafka_password = env("BRICK_STATUS_KAFKA_PASSWORD", s.kafka_password)
+        s.kafka_ca_file = env("BRICK_STATUS_KAFKA_CA_FILE", s.kafka_ca_file)
         s.board_file = env("BRICK_STATUS_BOARD_FILE", s.board_file)
         s.webhook_secret_file = env("BRICK_STATUS_WEBHOOK_SECRET_FILE", s.webhook_secret_file)
         if v := env("BRICK_STATUS_SLEEP_MORNING"):
