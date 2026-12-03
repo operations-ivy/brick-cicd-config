@@ -529,6 +529,15 @@ calls Home Assistant as its **Board** user, `BRICK_STATUS_HA_TOKEN` in the env
 file, which home-assistant's `scripts/setup` puts there. It works during quiet
 hours (the lights stay dark), doesn't wake the board, and does nothing while
 a game is open.
+Under the lamp and the speaker, the Ring cameras' batteries (`board.yaml`'s
+`cameras`, `cameras.py`): amber under 25 %, red under 10 %. Home Assistant
+writes each battery change to Kafka's `home-assistant.batteries`, and the board
+reads it over the cluster's LAN listener (`brick2000.local:31090`, TLS and the
+`brick-status` KafkaUser's SCRAM password), so a change shows at once. Run
+`brick9000/kafka-credentials` on the laptop to put the password and the
+cluster CA on brick9000 (again after Strimzi renews the CA, next October
+2027). Without them, or while Kafka can't be reached, the board polls Home
+Assistant every minute instead.
 The front-right button (1UP, `KEY_O`) is the party button (`party.py`, #152):
 twenty seconds of everything at once. The button lights play brick-plasma's
 `party` display (priority 100, so it shows through quiet hours too), the board

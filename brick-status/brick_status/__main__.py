@@ -171,7 +171,18 @@ def main() -> None:
     lamp_config = lamp.LampConfig.load(settings.lamp_file or lamp.DEFAULT_FILE)
     home_assistant = lamp.HomeAssistant(settings.ha_url, settings.ha_token)
     lamp_watch = lamp.LampWatch(home_assistant, lamp_config.entity)
-    camera_watch = cameras.CameraWatch(home_assistant, settings.board_file)
+    kafka_batteries = None
+    if settings.kafka_password and cameras.Consumer is not None:
+        kafka_batteries = cameras.KafkaBatteries(
+            cameras.kafka_config(settings.kafka_bootstrap, settings.kafka_user, settings.kafka_password,
+                                 settings.kafka_ca_file),
+            settings.kafka_topic)
+        threading.Thread(target=kafka_batteries.run, daemon=True).start()
+    else:
+        log.info("batteries from Home Assistant only",
+                 reason="no BRICK_STATUS_KAFKA_PASSWORD" if not settings.kafka_password
+                 else "no python3-confluent-kafka")
+    camera_watch = cameras.CameraWatch(home_assistant, settings.board_file, kafka_batteries)
 
     def lamp_answered(gesture: str, answer: str) -> None:
         bm.LAMP.inc(gesture=gesture, result="unreachable" if answer == lamp.UNREACHABLE else "ok")
