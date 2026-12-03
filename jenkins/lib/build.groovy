@@ -33,6 +33,7 @@ def brickImages() {
         'whitepatrick/lidlesseye-watch': [repo: 'lidlesseye-watch', dockerfile: 'Dockerfile',
                                           platforms: 'linux/amd64', dailyLimit: 2, verifyOn: 'Sun'],
         'whitepatrick/ha-shopping':   [repo: 'ha-shopping', dockerfile: 'Dockerfile'],
+        'whitepatrick/notify-bridge': [repo: 'brick-observe', dockerfile: 'Dockerfile'],
         'whitepatrick/brick-jenkins': [repo: 'brick-cicd-config', dockerfile: 'Dockerfile', context: 'jenkins',
                                        tagArg: 'BRICK_JENKINS_TAG', values: 'jenkins/values.yaml', verify: false],
     ]
