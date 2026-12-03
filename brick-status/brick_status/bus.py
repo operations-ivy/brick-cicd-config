@@ -32,18 +32,18 @@ Event kinds (source `brick-status`, subject the host where there is one):
 """
 
 import json
-import os
-import tempfile
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 import structlog
 
 from .notify import DISK_LIMIT, HOLDS, Problem
 
 try:  # brick-observe (brick9000/install.sh); without it, no bus
-    from brick_observe import notify as bus
+    from brick_observe import notify as brick_notify
 except ImportError:
-    bus = None
+    brick_notify = None
 
 log = structlog.get_logger("brick-status.bus")
 
@@ -71,11 +71,11 @@ TEXTS = {
 }
 
 
-def event(problem: Problem, severity: str, resolved: bool = False, link: str = ""):
+def event(problem: Problem, severity: str, resolved: bool = False, link: str = "") -> Any:
     """The problem as a bus event (brick_observe.notify.Event)."""
     firing, cleared = TEXTS[problem.kind]
     text = (cleared if resolved else firing).format(subject=problem.subject)
-    return bus.Event(source=SOURCE, kind=KINDS[problem.kind], severity=severity,
+    return brick_notify.Event(source=SOURCE, kind=KINDS[problem.kind], severity=severity,
                      subject=problem.subject or problem.kind, text=text, link=link,
                      state="resolved" if resolved else "firing")
 
@@ -84,12 +84,23 @@ class Announcer:
     """Turns each poll's problems into bus events, remembering open problems
     (and the severity announced for each) in a small JSON file."""
 
-    def __init__(self, state_path: Path, send, holds: dict[str, float] = HOLDS, link: str = ""):
+    def __init__(self, state_path: Path, send: Callable[[Any], None], holds: Mapping[str, float] = HOLDS,
+                 link: str = ""):
         self.state_path, self.send, self.holds, self.link = state_path, send, holds, link
+        self.open: dict[str, dict] = self._load()
+
+    def _load(self) -> dict[str, dict]:
+        """The open problems from the last run; none if there's no file yet, or
+        one that can't be read (then the next poll announces them afresh)."""
         try:
-            self.open: dict[str, dict] = json.loads(state_path.read_text()).get("open", {})
-        except (OSError, ValueError):
-            self.open = {}
+            state = json.loads(self.state_path.read_text())
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as e:
+            log.warning("bus state unreadable; starting empty", path=str(self.state_path), error=str(e))
+            return {}
+        open_ = state.get("open") if isinstance(state, dict) else None
+        return open_ if isinstance(open_, dict) else {}
 
     def observe(self, problems: list[Problem], seen: set[str], now: float) -> int:
         """Announce what changed in this poll; returns how many events went out."""
@@ -114,10 +125,10 @@ class Announcer:
             self._save()
         return sent
 
-    def _send(self, e) -> int:
+    def _send(self, e: Any) -> int:
         try:
             self.send(e)
-        except Exception as error:  # the producer's queue is full, say: the board carries on
+        except Exception as error:  # broad on purpose (a full queue is BufferError): the board carries on
             log.warning("bus event not queued", kind=e.kind, subject=e.subject, error=str(error))
             return 0
         log.info("bus event", kind=e.kind, subject=e.subject, severity=e.severity, state=e.state)
@@ -125,25 +136,25 @@ class Announcer:
 
     def _save(self) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.state_path.parent, prefix=".bus-")
-        with os.fdopen(fd, "w") as f:
-            json.dump({"open": self.open}, f)
-        os.replace(tmp, self.state_path)
+        tmp = self.state_path.with_suffix(".tmp")  # one writer: the poll thread
+        tmp.write_text(json.dumps({"open": self.open}))
+        tmp.replace(self.state_path)
 
 
 def start(settings, state_dir: Path) -> Announcer | None:
     """The announcer with its producer, or None (and why) when the bus is off."""
-    if bus is None:
+    if brick_notify is None:
         log.info("notification bus off", reason="no brick-observe")
         return None
     if not settings.kafka_password:
         log.info("notification bus off", reason="no BRICK_STATUS_KAFKA_PASSWORD")
         return None
     try:
-        config = bus.kafka_config(settings.kafka_bootstrap, user=settings.kafka_user,
+        config = brick_notify.kafka_config(settings.kafka_bootstrap, user=settings.kafka_user,
                                   password=settings.kafka_password, ca_file=settings.kafka_ca_file)
-        producer = bus.Producer(config | {"message.timeout.ms": str(BUS_TIMEOUT_MS)}, topic=settings.bus_topic)
-    except Exception as e:  # e.g. no python3-confluent-kafka
+        producer = brick_notify.Producer(config | {"message.timeout.ms": str(BUS_TIMEOUT_MS)},
+                                         topic=settings.bus_topic)
+    except Exception as e:  # broad on purpose: no python3-confluent-kafka, a bad setting; the board starts anyway
         log.warning("notification bus off", reason=str(e))
         return None
     log.info("notification bus on", topic=settings.bus_topic)

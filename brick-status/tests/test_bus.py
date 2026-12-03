@@ -11,13 +11,14 @@ from types import SimpleNamespace
 from brick_status import bus, notify
 from brick_status.notify import Problem
 
+# Not notify.HOLDS: shorter, and upnp's 0 is what test_no_hold_is_critical_at_once needs.
 HOLDS = {"node": 600, "upnp": 0, "disk": 3600, "unreachable": 1800, "control-plane": 1800, "wigle": 36000}
 
 
-@unittest.skipIf(bus.bus is None, "brick-observe isn't installed")
+@unittest.skipIf(bus.brick_notify is None, "brick-observe isn't installed")
 class AnnouncerTest(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.sent = []
         self.announcer = self.make()
 
@@ -63,6 +64,12 @@ class AnnouncerTest(unittest.TestCase):
         self.announcer.observe([], {"disk:brick2000"}, 120)
         self.assertEqual(self.sent[-1].text, f"brick2000's disk is under {notify.DISK_LIMIT:.0f}% again")
 
+    def test_an_unreadable_state_file_starts_empty(self):
+        (self.dir / "bus.json").write_text("[1, 2]")
+        self.assertEqual(self.make().open, {})
+        (self.dir / "bus.json").write_text("{not json")
+        self.assertEqual(self.make().open, {})
+
     def test_open_problems_survive_a_restart(self):
         self.announcer.observe([Problem("node", "brick666")], {"node"}, 0)
         self.assertEqual(json.loads((self.dir / "bus.json").read_text())["open"]["node:brick666"]["severity"],
@@ -82,23 +89,27 @@ class AnnouncerTest(unittest.TestCase):
         self.assertEqual(set(bus.TEXTS), set(notify.HOLDS))
         for kind in notify.HOLDS:
             for resolved in (False, True):
-                e = bus.event(Problem(kind, "brick666"), "warning", resolved)
-                self.assertNotRegex(e.text, r"[{}]")
+                with self.subTest(kind=kind, resolved=resolved):
+                    e = bus.event(Problem(kind, "brick666"), "warning", resolved)
+                    self.assertNotRegex(e.text, r"[{}]")
 
 
 class StartTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
     def settings(self, **overrides):
         values = dict(kafka_password="", kafka_bootstrap="k:1", kafka_user="brick-status", kafka_ca_file="",
                       bus_topic="notifications", bus_link="")
         return SimpleNamespace(**(values | overrides))
 
     def test_off_without_a_password(self):
-        self.assertIsNone(bus.start(self.settings(), Path(tempfile.mkdtemp())))
+        self.assertIsNone(bus.start(self.settings(), self.dir))
 
-    @unittest.skipIf(bus.bus is None, "brick-observe isn't installed")
+    @unittest.skipIf(bus.brick_notify is None, "brick-observe isn't installed")
     def test_off_when_the_producer_cannot_start(self):
-        with unittest.mock.patch.object(bus.bus, "Producer", side_effect=ImportError("no confluent_kafka")):
-            self.assertIsNone(bus.start(self.settings(kafka_password="x"), Path(tempfile.mkdtemp())))
+        with unittest.mock.patch.object(bus.brick_notify, "Producer", side_effect=ImportError("no confluent_kafka")):
+            self.assertIsNone(bus.start(self.settings(kafka_password="x"), self.dir))
 
 
 if __name__ == "__main__":
