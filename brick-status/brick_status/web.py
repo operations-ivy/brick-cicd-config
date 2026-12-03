@@ -18,6 +18,7 @@ from . import lights, matrix, volume
 from .metrics import CONTENT_TYPE
 
 if TYPE_CHECKING:
+    from .cameras import CameraWatch
     from .lamp import LampWatch
 
 STATIC = (Path(__file__).parent / "static").resolve()
@@ -58,7 +59,8 @@ def crt_playlist(settings) -> dict:
             "activity": entry("activity"), "activity_log": entry("activity-log")}
 
 
-def serve(settings, board, status, lamp_watch: "LampWatch | None" = None, show: "Show | None" = None) -> None:
+def serve(settings, board, status, lamp_watch: "LampWatch | None" = None, show: "Show | None" = None,
+          camera_watch: "CameraWatch | None" = None) -> None:
     crt = crt_playlist(settings)
     activity = lights.Activity(settings.plasma_url)
 
@@ -82,6 +84,7 @@ def serve(settings, board, status, lamp_watch: "LampWatch | None" = None, show: 
                     "crt_full": board.crt_full,
                     "activity": activity.running(),
                     "lamp": lamp_watch.get() if lamp_watch is not None else None,
+                    "cameras": camera_watch.get() if camera_watch is not None else [],
                     # Seconds of the party button's show left (party.py); 0 when none.
                     "party": round(show.remaining(), 2) if show is not None else 0,
                     "party_name": settings.party_name,

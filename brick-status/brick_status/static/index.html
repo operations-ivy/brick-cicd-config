@@ -84,7 +84,7 @@
   @keyframes alarm { 50% { border-color: var(--red); } }
   /* The CRT and the pipeline (SHIPPED since #173): twin boxes across the top (the user, 2026-11-07). */
   #main-panel { grid-row: 1 / span 2; grid-column: 2; }
-  #ls-panel { grid-row: 2; grid-column: 1; display: grid; gap: 0.15em; align-content: center; padding-bottom: 0.3em; }
+  #ls-panel { grid-row: 2 / span 2; grid-column: 1; display: grid; gap: 0.15em; align-content: center; padding-bottom: 0.3em; }
   /* The detail screens fill the pipeline's (SHIPPED's) box. */
   /* The anomalies' page: where on one line, the whole detail under it, wrapped. */
   .anom { display: grid; grid-template-columns: 0.8em minmax(0, 1fr); gap: 0.05em 0.45em; align-items: start;
@@ -171,13 +171,17 @@
      the lamp's bar glows in its own colour (warm amber to cool white). */
   .lamp { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 0.5em; align-items: center; }
   .big { font-size: 1.1em; line-height: 1; color: var(--s); white-space: nowrap; }
-  #lamp .bar, #vol .bar { height: 0.45em; }
+  #lamp .bar, #vol .bar, #cams .bar { height: 0.45em; }
   .small { font-size: 0.78em; color: var(--dim); }
 
   /* The speaker: the volume page is the most used page after Prometheus. */
   .vol { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 0.5em; align-items: center; }
   .vol.muted .big { animation: blink 1s steps(2, jump-none) infinite; }
   .keys { display: flex; gap: 0.5em; font-size: 0.78em; color: var(--dim); }
+  /* The Ring cameras' batteries (cameras.py): a line each, amber under 25%,
+     red and blinking under 10%. */
+  .cam { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 0.5em; align-items: center; }
+  .cam.fail .big { animation: blink 1s steps(2, jump-none) infinite; }
   .keys b { color: var(--cyan); font-weight: 400; border: 1px solid var(--edge); padding: 0 0.25em; }
 
   /* Lists: the pipeline, anomalies, and the detail screens. */
@@ -220,12 +224,15 @@
   .crt.ok { --s: var(--green); } .crt.warn { --s: var(--amber); } .crt.fail { --s: var(--red); }
   .crt, .crt * { cursor: none !important; }
 
-  /* The nodes: a strip along the bottom (#45), one line for all of them (the
+  /* The nodes: a strip under SHIPPED, in the right half (the user, 2026-12-02:
+     the left half is the lamp, speaker and Ring cameras), its summary on up to
+     two lines. Before: along the whole bottom (#45), one line for all of them (the
      user, 2026-11-29: how many are fine, the fullest disk, the hottest against
      its own limit), and a row only for a node with a reading that's off.
      Button 5 has every node in full (#193). */
-  .nodes { grid-column: 1 / -1; grid-row: 3; padding: 1.15em 0.6em 0.3em; --s: var(--cyan); }
-  .nodes-line { display: flex; gap: 0.5em; font-size: 0.85em; white-space: nowrap; overflow: hidden; }
+  .nodes { grid-column: 2; grid-row: 3; padding: 1.15em 0.6em 0.3em; --s: var(--cyan); }
+  .nodes-line { display: flex; flex-wrap: wrap; gap: 0.1em 0.5em; font-size: 0.85em; white-space: nowrap;
+                max-height: 2.6em; overflow: hidden; }
   .nodes-line span { color: var(--s, var(--dim)); }
   .nodes-line span + span::before { content: "//"; color: var(--edge); margin-right: 0.5em; }
   .nodes-line .hint { color: var(--dim); margin-left: auto; }
@@ -308,7 +315,7 @@
 <main>
   <div class="crt panel" id="crt"><h2>CRT</h2><div class="glass"><div id="term"></div><div id="term-log"></div></div><div class="label" id="crt-label"></div></div>
   <div class="panel" id="main-panel"><h2 id="main-title">SHIPPED</h2><div id="main-list"></div><canvas id="static"></canvas></div>
-  <div class="panel" id="ls-panel"><h2>LAMP · SPEAKER</h2><div id="lamp"></div><div id="vol"></div></div>
+  <div class="panel" id="ls-panel"><h2>LAMP · SPEAKER · RING</h2><div id="lamp"></div><div id="vol"></div><div id="cams"></div></div>
   <div class="nodes panel" id="nodes-panel"><h2>NODES</h2></div>
 </main>
 <canvas id="party" hidden></canvas>
@@ -529,6 +536,19 @@ function volPanel() {
     <div class="bar" style="--s:${vol.muted ? "var(--slate)" : "var(--cyan)"}">${segs(10, Math.round(pct / 10))}</div>
     <span class="keys">dial</span></div>`;
 }
+// The Ring cameras' batteries: amber under 25%, red under 10%.
+const camState = b => b === null || b === undefined ? "unknown" : b < 10 ? "fail" : b < 25 ? "warn" : "ok";
+const CAM_COLOUR = { ok: "var(--green)", warn: "var(--amber)", fail: "var(--red)", unknown: "var(--slate)" };
+function camsPanel(cams) {
+  return (cams || []).map(c => {
+    const state = camState(c.battery), colour = CAM_COLOUR[state];
+    return `<div class="cam ${state}"><span class="tag">${esc(c.name)}</span>
+      <span class="big glow" style="--s:${colour}">${state === "unknown" ? "--" : c.battery + "%"}</span>
+      <div class="bar" style="--s:${colour}">${segs(10, state === "unknown" ? 0 : Math.ceil(c.battery / 10))}</div>
+      <span class="small">batt</span></div>`;
+  }).join("");
+}
+
 async function pollVolume() {
   try { vol = await (await fetch("/api/volume", { cache: "no-store" })).json(); } catch (e) { vol = null; }
   setHTML("vol", volPanel());
@@ -744,7 +764,9 @@ function render(s) {
   const found = findAnomalies(s);
   setHTML("summary", summary(s, found));
   setHTML("lamp", lampPanel(s.lamp));
-  setState("ls-panel", s.lamp ? (s.lamp.on ? "warn" : "ok") : "unknown");
+  setHTML("cams", camsPanel(s.cameras));
+  const cams = (s.cameras || []).map(c => camState(c.battery)).filter(x => x === "warn" || x === "fail");
+  setState("ls-panel", worst([s.lamp ? (s.lamp.on ? "warn" : "ok") : "unknown", ...cams]));
 
   const view = s.view || "overview";
   if (lastView !== null && view !== lastView) tuneIn();
