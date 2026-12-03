@@ -8,7 +8,7 @@ import unittest.mock
 from pathlib import Path
 from types import SimpleNamespace
 
-from brick_status import bus, notify
+from brick_status import bus, bus_view, notify
 from brick_status.notify import Problem
 
 # Not notify.HOLDS: shorter, and upnp's 0 is what test_no_hold_is_critical_at_once needs.
@@ -110,6 +110,96 @@ class StartTest(unittest.TestCase):
     def test_off_when_the_producer_cannot_start(self):
         with unittest.mock.patch.object(bus.brick_notify, "Producer", side_effect=ImportError("no confluent_kafka")):
             self.assertIsNone(bus.start(self.settings(kafka_password="x"), self.dir))
+
+
+
+# The board's view of the bus (bus_view.py).
+
+
+def wire(**fields):
+    """A bus event as Kafka hands it over."""
+    values = dict(source="alertmanager", kind="cluster.alert.target-down", severity="warning",
+                  subject="brick9000", text="brick9000 is down") | fields
+    return bus.brick_notify.Event(**values).to_json()
+
+
+@unittest.skipIf(bus.brick_notify is None, "brick-observe isn't installed")
+class FiringEventsTest(unittest.TestCase):
+    def setUp(self):
+        self.clock = [100.0]
+        self.events = bus_view.FiringEvents({}, "notifications", live_seconds=120, clock=lambda: self.clock[0])
+
+    def test_a_resolve_removes_its_firing_event(self):
+        self.events.take(wire(key="a"))
+        self.events.take(wire(key="b", subject="brick666"))
+        self.events.take(wire(key="a", state="resolved"))
+        self.assertEqual(sorted(self.events.firing), ["b"])
+
+    def test_the_newest_of_a_key_wins(self):
+        self.events.take(wire(key="a"))
+        self.events.take(wire(key="a", severity="critical"))
+        self.assertEqual(self.events.firing["a"].severity, "critical")
+
+    def test_a_message_that_isnt_an_event_is_skipped(self):
+        self.events.take(b"{not json")
+        self.events.take(None)
+        self.assertEqual(self.events.firing, {})
+
+    def test_live_while_the_brokers_answered_lately(self):
+        self.assertFalse(self.events.live())
+        self.events.answered()
+        self.clock[0] += 119
+        self.assertTrue(self.events.live())
+        self.clock[0] += 1
+        self.assertFalse(self.events.live())
+
+
+@unittest.skipIf(bus.brick_notify is None, "brick-observe isn't installed")
+class BusViewTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.board = self.dir / "board.yaml"
+        self.events = bus_view.FiringEvents({}, "notifications")
+        self.now = [0.0]
+
+    def view(self, board_yaml: str = ""):
+        self.board.write_text(board_yaml)
+        return bus_view.BusView(self.events, str(self.board), clock=lambda: self.now[0])
+
+    def test_the_defaults_hide_the_boards_own_and_show_warning_or_worse(self):
+        self.events.take(wire(key="own", source="brick-status", kind="cluster.node.down"))
+        self.events.take(wire(key="info", severity="info", time="2026-12-03T10:00:00Z"))
+        self.events.take(wire(key="old", subject="brick666", time="2026-12-03T09:00:00Z"))
+        self.events.take(wire(key="new", severity="critical", time="2026-12-03T11:00:00Z"))
+        got = self.view().get()
+        self.assertEqual([(e["subject"], e["severity"]) for e in got["events"]],
+                         [("brick9000", "critical"), ("brick666", "warning")])  # newest first
+        self.assertFalse(got["live"])
+        self.assertEqual(set(got["events"][0]), {"source", "kind", "subject", "severity", "text", "time", "link"})
+
+    def test_board_yaml_rules_are_read_again_after_a_while(self):
+        self.events.take(wire(key="a"))
+        view = self.view("bus:\n  subscriptions:\n    - {kinds: ['cluster.*'], action: hide}\n")
+        self.assertEqual(view.get()["events"], [])
+        self.board.write_text("bus:\n  subscriptions:\n    - {action: show}\n")
+        self.assertEqual(view.get()["events"], [])  # not yet
+        self.now[0] += bus_view.RULES_SECONDS
+        self.assertEqual(len(view.get()["events"]), 1)
+
+    def test_unreadable_rules_fall_back_to_the_defaults(self):
+        self.events.take(wire(key="a"))
+        for bad in ("bus:\n  subscriptions:\n    - {action: page}\n",
+                    "bus:\n  subscriptions:\n    - {colour: red, action: show}\n",
+                    "bus:\n  subscriptions: show\n"):
+            with self.subTest(bad=bad):
+                self.assertEqual(len(self.view(bad).get()["events"]), 1)
+
+
+class BusViewStartTest(unittest.TestCase):
+    def test_off_without_a_password(self):
+        settings = SimpleNamespace(kafka_password="", kafka_bootstrap="k:1", kafka_user="brick-status",
+                                   kafka_ca_file="", bus_topic="notifications")
+        self.assertIsNone(bus_view.start(settings))
 
 
 if __name__ == "__main__":

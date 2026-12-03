@@ -431,6 +431,14 @@ function findAnomalies(s) {
       out.push({ state: c.state, name: `${group}/${c.name}`, what: c.detail });
   if (s.host?.internet === false) out.push({ state: "warn", name: "internet", what: "down" });
   if (s.host?.sshd === false) out.push({ state: "fail", name: "brick9000/sshd", what: "down" });
+  // What's firing on the notification bus (bus_view.py), as board.yaml's
+  // bus.subscriptions show it; its age from when it started firing.
+  if (s.bus) {
+    if (!s.bus.live) out.push({ state: "unknown", name: "notification bus", what: "Kafka not answering" });
+    for (const e of s.bus.events)
+      out.push({ state: e.severity === "critical" ? "fail" : "warn", name: `${e.source}/${e.subject}`,
+                 what: e.text, first: Date.parse(e.time) / 1000 || null });
+  }
   for (const n of s.vitals || []) {
     const t = n.temp, d = n.disk;
     // temp_warn: raised at the node's warning level, cleared 2°C under it (since.py, TempWarnings).
@@ -441,7 +449,7 @@ function findAnomalies(s) {
   // How long each has been there (since.py keeps the first-seen times on brick9000).
   const now = s.now || Date.now() / 1000;
   for (const a of out) {
-    const first = s.since?.[a.name];
+    const first = a.first ?? s.since?.[a.name];
     a.age = first ? now - first : null;
     a.stale = a.age !== null && a.age >= STALE_SECONDS;
   }
