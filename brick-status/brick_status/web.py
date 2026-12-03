@@ -18,6 +18,7 @@ from . import lights, matrix, volume
 from .metrics import CONTENT_TYPE
 
 if TYPE_CHECKING:
+    from .bus_view import BusView
     from .cameras import CameraWatch
     from .lamp import LampWatch
 
@@ -60,7 +61,7 @@ def crt_playlist(settings) -> dict:
 
 
 def serve(settings, board, status, lamp_watch: "LampWatch | None" = None, show: "Show | None" = None,
-          camera_watch: "CameraWatch | None" = None) -> None:
+          camera_watch: "CameraWatch | None" = None, bus_view: "BusView | None" = None) -> None:
     crt = crt_playlist(settings)
     activity = lights.Activity(settings.plasma_url)
 
@@ -85,6 +86,8 @@ def serve(settings, board, status, lamp_watch: "LampWatch | None" = None, show: 
                     "activity": activity.running(),
                     "lamp": lamp_watch.get() if lamp_watch is not None else None,
                     "cameras": camera_watch.get() if camera_watch is not None else [],
+                    # What's firing on the notification bus (bus_view.py); None when it's off.
+                    "bus": bus_view.get() if bus_view is not None else None,
                     # Seconds of the party button's show left (party.py); 0 when none.
                     "party": round(show.remaining(), 2) if show is not None else 0,
                     "party_name": settings.party_name,

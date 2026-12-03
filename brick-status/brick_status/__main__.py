@@ -18,8 +18,8 @@ from pathlib import Path
 import structlog
 
 from . import board_metrics as bm
-from . import (bus, cameras, check, checks, host, lamp, lights, logs, night_shift, notify, party, party_sound, shipped,
-               side, since, units, web)
+from . import (bus, bus_view, cameras, check, checks, host, lamp, lights, logs, night_shift, notify, party,
+               party_sound, shipped, side, since, units, web)
 from .board import ACTIVE, QUIET, Board
 from .config import (BUTTON_ACTIONS, BUTTON_KEYS, CRT_BUTTON, KEY_CHECK_SIDE, KEY_LAMP, KEY_LEFT, KEY_PARTY,
                      KEY_RIGHT, KEY_WAKE, VIEWS, Settings)
@@ -281,7 +281,8 @@ def main() -> None:
     threading.Thread(target=side_button.run, daemon=True).start()
     threading.Thread(target=lamp_watch.run, daemon=True).start()
     threading.Thread(target=camera_watch.run, daemon=True).start()
-    threading.Thread(target=web.serve, args=(settings, board, status, lamp_watch, show, camera_watch),
+    view = bus_view.start(settings, settings.board_file)
+    threading.Thread(target=web.serve, args=(settings, board, status, lamp_watch, show, camera_watch, view),
                      daemon=True).start()
     log.info("brick-status up", prometheus=settings.prometheus_url,
              board=f"http://{settings.http_host}:{settings.http_port}")

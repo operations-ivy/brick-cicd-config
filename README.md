@@ -792,6 +792,17 @@ It uses the same KafkaUser and LAN listener as the batteries (Write on
 and the board carries on. The open problems are kept in `bus.json` beside
 `notify.json`; `brick_status_bus_events_total` counts the events queued.
 
+The board also reads the bus back (`brick_status/bus_view.py`, Read on
+`notifications`): what's firing anywhere in the homelab, Alertmanager's alerts
+among it, joins the Anomalies page (button 4) and its count on Home, with
+its source, subject, text and how long it has been firing. It reads the
+topic from its start (7 days kept), so a restart rebuilds the list; a
+resolve takes an event off. `board.yaml`'s `bus.subscriptions` choose what
+shows (brick-observe's rules, action `show` or `hide`; by default the
+board's own events are hidden, the rest at warning or worse shown). While
+Kafka doesn't answer, the page lists "notification bus: Kafka not
+answering".
+
 ### Install on brick9000
 
 brick9000 runs a git clone of this repo (public, so no credentials). Once, on
