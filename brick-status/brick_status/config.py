@@ -102,6 +102,11 @@ class Settings:
     kafka_user: str = "brick-status"
     kafka_password: str = ""
     kafka_ca_file: str = os.path.expanduser("~/.config/brick-status/kafka-ca.crt")
+    # The notification bus (bus.py, brick-k8s-config#46): the board's problems
+    # as events on this topic, with the same user and listener. Beside the
+    # phone pages, not instead of them.
+    bus_topic: str = "notifications"
+    bus_link: str = "https://status.brick.nozdormu.cloud"
     board_file: str = ""  # board.yaml: hidden_jobs (checks.hidden_jobs)
     webhook_secret_file: str = os.path.expanduser("~/.config/brick-jenkins/secrets/webhook_secret")
     # Plasma LED slot (0-9, 4 LEDs each) for each of the six buttons, in
@@ -177,6 +182,8 @@ class Settings:
         s.kafka_user = env("BRICK_STATUS_KAFKA_USER", s.kafka_user)
         s.kafka_password = env("BRICK_STATUS_KAFKA_PASSWORD", s.kafka_password)
         s.kafka_ca_file = env("BRICK_STATUS_KAFKA_CA_FILE", s.kafka_ca_file)
+        s.bus_topic = env("BRICK_STATUS_BUS_TOPIC", s.bus_topic)
+        s.bus_link = env("BRICK_STATUS_BUS_LINK", s.bus_link)
         s.board_file = env("BRICK_STATUS_BOARD_FILE", s.board_file)
         s.webhook_secret_file = env("BRICK_STATUS_WEBHOOK_SECRET_FILE", s.webhook_secret_file)
         if v := env("BRICK_STATUS_SLEEP_MORNING"):

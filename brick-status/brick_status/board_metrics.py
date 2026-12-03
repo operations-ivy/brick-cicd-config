@@ -33,6 +33,7 @@ LIGHTS = REGISTRY.gauge("brick_status_lights_state",
 OPEN = REGISTRY.gauge("brick_status_open_problems", "Problems the pager is holding or has paged.")
 QUEUED = REGISTRY.gauge("brick_status_pages_queued", "Pages waiting to be sent.")
 PAGES = REGISTRY.counter("brick_status_pages_total", "Pages to the phone, by result.", ["result"])
+BUS_EVENTS = REGISTRY.counter("brick_status_bus_events_total", "Events queued for the notification bus.")
 CRT_STREAMS = REGISTRY.gauge("brick_status_crt_streams", "Terminal programs streaming to a page now.")
 CRT_STARTS = REGISTRY.counter("brick_status_crt_starts_total", "Terminal programs started, by program.",
                               ["program"])

@@ -776,6 +776,22 @@ topic in that file (server `ntfy.sh`), then on brick9000:
 cd ~/brick-cicd-config/brick-status && python3 -m brick_status notify --test
 ```
 
+### Notification bus
+
+Beside the pages, and changing nothing about them, brick-status puts the same
+problems on the cluster's notification bus (brick-k8s-config#46): Kafka's
+`notifications` topic, which any device, service or app reads and picks from
+(the event schema is brick-observe's `brick_observe.notify`). Each problem is
+announced as `warning` the poll it first shows up, `critical` once it has
+lasted its page hold (when a page would go out, paused or not), and
+`resolved` when it clears (`brick_status/bus.py` lists the event kinds).
+
+It uses the same KafkaUser and LAN listener as the batteries (Write on
+`notifications`); without `BRICK_STATUS_KAFKA_PASSWORD` or brick-observe
+(install.sh puts the pinned tag in the user's site-packages) the bus is off
+and the board carries on. The open problems are kept in `bus.json` beside
+`notify.json`; `brick_status_bus_events_total` counts the events queued.
+
 ### Install on brick9000
 
 brick9000 runs a git clone of this repo (public, so no credentials). Once, on
