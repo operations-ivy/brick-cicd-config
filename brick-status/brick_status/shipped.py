@@ -37,7 +37,8 @@ POD_IMAGES = ('kube_pod_container_info * on (namespace, pod) group_left (owner_n
 TOGETHER_SECONDS = 15 * 60
 # An Argo CD sync this close to a rollout is the rollout's.
 SYNC_NEAR_SECONDS = 10 * 60
-# brick1982 runs one of two panels; each has its own deploy job.
+# A device's deploy job: its successful builds are what it shipped (brick1982's
+# LCARS job went on 2026-12-04).
 DEVICE_JOBS = {"deploy-brick-panel": "brick1982 neon"}
 LIMIT = 5
 REPO = Path(__file__).resolve().parents[2]

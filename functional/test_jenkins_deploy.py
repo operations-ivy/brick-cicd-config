@@ -80,10 +80,6 @@ class StartDeploy(unittest.TestCase):
         self.assertIn("brick-panel-deploy.service -f", result.stdout)
         self.assertEqual(self.start_panel("").returncode, 0)
         self.assertEqual(env.read_text(), "BRICK_PANEL_DEPLOY_BRANCH=main\n")
-        # A brick-cicd-config branch isn't a brick-panel one.
-        self.assertNotEqual(self.start_panel("feature/radar").returncode, 0)
-        self.assertEqual(self.start_panel("").returncode, 0)
-        self.assertEqual(env.read_text(), "BRICK_PANEL_DEPLOY_BRANCH=main\n")
         self.assertNotEqual(self.start_panel("feature/radar").returncode, 0)  # not a brick-panel branch
 
 
