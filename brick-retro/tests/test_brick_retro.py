@@ -668,28 +668,51 @@ class ThumbnailTests(unittest.TestCase):
         self.assertEqual(got[0][0], root / "snes/Mario.smc")
 
 
+def png_pixels(png: bytes) -> bytes:
+    idat, pos = b"", 8
+    while pos < len(png):
+        n, kind = struct.unpack(">I4s", png[pos:pos + 8])
+        if kind == b"IDAT":
+            idat += png[pos + 8:pos + 8 + n]
+        pos += 12 + n
+    return zlib.decompress(idat)
+
+
 class WallpaperTests(unittest.TestCase):
-    def test_committed_wallpaper_matches_the_generator(self):
-        """Rerun brick-retro/tools/wallpaper.py after changing it."""
+    @classmethod
+    def setUpClass(cls):
         import sys
-        import zlib
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
         import wallpaper
+        cls.wallpaper = wallpaper
 
-        def pixels(png):
-            idat, pos = b"", 8
-            while pos < len(png):
-                n, kind = struct.unpack(">I4s", png[pos:pos + 8])
-                if kind == b"IDAT":
-                    idat += png[pos + 8:pos + 8 + n]
-                pos += 12 + n
-            return zlib.decompress(idat)
+    def test_committed_wallpaper_matches_the_generator(self):
+        """Rerun brick-retro/tools/wallpaper.py after changing it."""
+        wp = self.wallpaper
+        self.assertEqual(png_pixels(wp.OUT.read_bytes()), png_pixels(wp.image()))
 
-        self.assertEqual(pixels(wallpaper.OUT.read_bytes()), pixels(wallpaper.image()))
+    def test_committed_console_wallpapers_match_the_generator(self):
+        """Rerun brick-retro/tools/wallpaper.py after changing it."""
+        wp = self.wallpaper
+        for playlist in wp.CONSOLES:
+            with self.subTest(playlist=playlist):
+                self.assertEqual(png_pixels(wp.console_path(playlist).read_bytes()),
+                                 png_pixels(wp.image(playlist)))
+        self.assertEqual({p.stem for p in wp.CONSOLE_DIR.glob("*.png")}, set(wp.CONSOLES))
 
-    def test_retroarch_config_names_the_wallpaper(self):
+    def test_every_playlist_has_a_console_wallpaper(self):
+        playlists = {s.playlist for s in games.SYSTEMS} | {videos.MOVIES, videos.TV}
+        self.assertEqual(playlists - set(self.wallpaper.CONSOLES), set())
+
+    def test_every_console_name_can_be_drawn(self):
+        for name, _ in self.wallpaper.CONSOLES.values():
+            self.assertEqual(set(name) - set(self.wallpaper.GLYPHS), set(), name)
+
+    def test_retroarch_config_names_the_wallpapers(self):
         cfg = (Path(__file__).resolve().parents[2] / "brick9000/retroarch/retroarch.cfg").read_text()
         self.assertIn('menu_wallpaper = "~/brick-cicd-config/brick9000/retroarch/wallpaper.png"', cfg)
+        self.assertIn('menu_dynamic_wallpaper_enable = "true"', cfg)
+        self.assertIn('dynamic_wallpapers_directory = "~/brick-cicd-config/brick9000/retroarch/wallpapers"', cfg)
 
     def test_the_menu_font_is_the_boards_and_vendored_with_its_licence(self):
         repo = Path(__file__).resolve().parents[2]
