@@ -14,9 +14,9 @@ board's text colour (retroarch.cfg).
 
 Each console's tab gets its own copy (XMB's dynamic wallpapers: it loads
 `wallpapers/<playlist name>.png` on a playlist's tab and while browsing its
-games, and this one everywhere else): the console's name in the footer, big
-and in its own colour where ARCADE was, and the grid and band edges tinted
-to match, so the console shows at a glance (the user, 2026-12-04).
+games, and this one everywhere else): the console's name centred in the
+header, big and in its own colour, and the grid and band edges tinted to
+match, so the console shows at a glance (the user, 2026-12-04).
 
 Rerun after changing it; tests check the committed PNGs match:
 
@@ -219,10 +219,12 @@ def label(c: Canvas, s: str, x: int, y: int, colour: Color, scale: int = LABEL_S
 
 
 def console_name(c: Canvas, s: str, colour: Color) -> None:
-    """A console's name, left in the footer: its colour, with the wordmark's glow."""
+    """A console's name, centred in the header band: its colour, with the
+    wordmark's glow. XMB leaves the band's middle empty (its title is at the
+    left, the clock at the right); its game lists scroll into the footer."""
     scale = CONSOLE_SCALE
-    x = 32
-    y = FOOTER + 2 + (H - FOOTER - 2 - 7 * scale) // 2
+    x = (W - width(s, scale)) // 2
+    y = (HEADER - 7 * scale) // 2
     c.glow(x, y, x + width(s, scale), y + 7 * scale, colour, 3 * scale, 0.3)
     c.text(s, x, y, scale, colour)
 
@@ -261,19 +263,16 @@ def draw(console: Console | None = None) -> Canvas:
     # The vignette, under the wordmark so it stays bright.
     c.vignette()
 
-    # The wordmark in the footer, right-aligned, with ARCADE in a magenta chip
-    # (or, on a console's tab, the console's name at the left).
+    # The wordmark in the footer, right-aligned, with ARCADE in a magenta chip.
     scale = 5
     mark = "BRICK//NET"
     band = H - FOOTER - 2
     mx = W - 32 - width(mark, scale)
     wordmark(c, mark, mx, FOOTER + 2 + (band - 7 * scale) // 2, scale)
+    gap = 44  # between the chip and the wordmark
+    label(c, "ARCADE", mx - gap - width("ARCADE", LABEL_SCALE), FOOTER + 2 + (band - label_height()) // 2, MAGENTA)
     if console:
         console_name(c, console.name, console.colour)
-    else:
-        gap = 44  # between the chip and the wordmark
-        label(c, "ARCADE", mx - gap - width("ARCADE", LABEL_SCALE), FOOTER + 2 + (band - label_height()) // 2,
-              MAGENTA)
 
     # The raster over everything.
     c.raster()
