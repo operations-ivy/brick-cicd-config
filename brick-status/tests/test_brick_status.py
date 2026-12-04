@@ -2595,9 +2595,10 @@ class LampTest(unittest.TestCase):
     def test_an_empty_or_null_entity_is_no_lamp(self):
         with tempfile.TemporaryDirectory() as d:
             for text in ("entity:\n", 'entity: ""\n'):
-                path = Path(d, "lamp.yaml")
-                path.write_text(text)
-                self.assertFalse(self.lamp.LampConfig.load(path).enabled)
+                with self.subTest(text=text):
+                    path = Path(d, "lamp.yaml")
+                    path.write_text(text)
+                    self.assertFalse(self.lamp.LampConfig.load(path).enabled)
 
     def test_single_toggles_and_answers_with_the_new_state(self):
         self.reply = [{"entity_id": "light.lamp", "state": "on"}]

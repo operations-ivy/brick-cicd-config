@@ -190,7 +190,7 @@ def main() -> None:
 
     lamp_config = lamp.LampConfig.load(settings.lamp_file or lamp.DEFAULT_FILE)
     home_assistant = lamp.HomeAssistant(settings.ha_url, settings.ha_token)
-    lamp_watch = lamp.LampWatch(home_assistant, lamp_config.entity)
+    lamp_watch = lamp.LampWatch(home_assistant, lamp_config.entity) if lamp_config.enabled else None
     camera_watch = cameras.CameraWatch(home_assistant, settings.board_file, start_kafka_batteries(settings))
 
     def lamp_answered(gesture: str, answer: str) -> None:
@@ -199,7 +199,8 @@ def main() -> None:
         # for), but the button lights stay dark then.
         if board.mode(time.time()) != QUIET:
             plasma.answer(answer)
-        lamp_watch.poke()  # the board shows the new state within a couple of seconds
+        if lamp_watch:
+            lamp_watch.poke()  # the board shows the new state within a couple of seconds
 
     show = party.Show()
     lamp_party = party.LampParty(home_assistant, lamp_config.entity, show)
@@ -279,12 +280,11 @@ def main() -> None:
                      daemon=True).start()
     threading.Thread(target=lamp_button.run, daemon=True).start()
     threading.Thread(target=side_button.run, daemon=True).start()
-    if lamp_config.enabled:
+    if lamp_watch:
         threading.Thread(target=lamp_watch.run, daemon=True).start()
     threading.Thread(target=camera_watch.run, daemon=True).start()
     view = bus_view.start(settings, settings.board_file)
-    threading.Thread(target=web.serve, args=(settings, board, status, lamp_watch if lamp_config.enabled else None,
-                                             show, camera_watch, view),
+    threading.Thread(target=web.serve, args=(settings, board, status, lamp_watch, show, camera_watch, view),
                      daemon=True).start()
     log.info("brick-status up", prometheus=settings.prometheus_url,
              board=f"http://{settings.http_host}:{settings.http_port}")

@@ -113,7 +113,7 @@ class LampConfig:
         data = yaml.safe_load(Path(path).read_text()) or {}
         defaults = cls()
         return cls(
-            entity=str(data.get("entity", defaults.entity) or ""),
+            entity=str(data.get("entity", defaults.entity) or ""),  # "" or a bare `entity:` (None): no lamp
             double_seconds=float(data.get("double_press_seconds", defaults.double_seconds)),
             long_seconds=float(data.get("long_press_seconds", defaults.long_seconds)),
             scenes=[dict(s) for s in data.get("scenes") or defaults.scenes],
