@@ -250,7 +250,7 @@ def main() -> None:
 
     threading.Thread(target=poll, args=(settings, status, wake), daemon=True).start()
     threading.Thread(target=watch_buttons,
-                     args=(settings.input_device_name, on_key, on_release, set()),
+                     args=(settings.input_device_name, on_key, on_release),
                      daemon=True).start()
     threading.Thread(target=side_button.run, daemon=True).start()
     threading.Thread(target=camera_watch.run, daemon=True).start()

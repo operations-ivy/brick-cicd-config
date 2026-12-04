@@ -953,6 +953,7 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(board_metrics.http_path("/wp-login.php"), "other")
         self.assertEqual(board_metrics.http_path("/metrics"), "/metrics")
 
+
 class PartyTest(unittest.TestCase):
     def test_twenty_seconds_then_done(self):
         self.assertEqual(party.SECONDS, 20.0)  # the user, 2026-11-08
@@ -2446,8 +2447,8 @@ class GesturesTest(unittest.TestCase):
         self.assertEqual(out, [(1.5, "single")])
 
     def test_a_quick_double_press_is_a_double(self):
-        # 60 ms between them: inside the board Debouncer's window, which the
-        # undebounced keys skip.
+        # 60 ms between them: inside the board Debouncer's window, so only for
+        # a key that skips it.
         out = self.run_events([(1.0, "down"), (1.1, "up"), (1.16, "down"), (1.26, "up")], 3)
         self.assertEqual(out, [(1.3, "double")])
 

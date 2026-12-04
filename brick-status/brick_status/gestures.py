@@ -14,10 +14,12 @@ class Gestures:
     release makes it a double.
 
     The arcade buttons bounce: a release can be followed by a phantom
-    key-down and key-up. The board's Debouncer drops any key-down within
-    150 ms of a release, which would also drop a quick double press's second
-    press, so this key skips it: a press held under `bounce_seconds` is
-    bounce, and ignored. Key-ups without a key-down are ignored too.
+    key-down and key-up. A press held under `bounce_seconds` is bounce, and
+    ignored (for a key that skips the board's Debouncer, whose 150 ms window
+    would also drop a quick double press's second press). Key-ups without a
+    key-down are ignored too. Only the side button uses it now, without
+    double presses (side.py); the lamp button used all three until
+    2026-12-04.
     """
 
     def __init__(self, double_seconds: float = 0.4, long_seconds: float = 0.8,
