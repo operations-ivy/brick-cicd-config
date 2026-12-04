@@ -127,9 +127,14 @@ class Run(unittest.TestCase):
         self.assertEqual(self.log.read_text(), "systemctl --user start --no-block brick-deploy.service\n")
 
     def test_deploy_adds_a_missing_line_and_a_missing_file(self):
-        self.assertEqual(self.gate("deploy", "rpi_lcars", "master").returncode, 0)
-        self.assertEqual((self.tmp / ".config/lcars/env").read_text(), "LCARS_DEPLOY_BRANCH=master\n")
-        self.assertIn("lcars-deploy.service", self.log.read_text())
+        self.assertEqual(self.gate("deploy", "brick-panel", "main").returncode, 0)
+        self.assertEqual((self.tmp / ".config/brick-panel/env").read_text(), "BRICK_PANEL_DEPLOY_BRANCH=main\n")
+        self.assertIn("brick-panel-deploy.service", self.log.read_text())
+
+    def test_lcars_is_not_deployed_any_more(self):
+        # deploy-brick1982 (rpi_lcars) went on 2026-12-04: the gate refuses it.
+        self.assertNotEqual(self.gate("deploy", "rpi_lcars", "master").returncode, 0)
+        self.assertFalse(self.log.exists())
 
     def test_deploy_the_neon_panel(self):
         env = self.tmp / ".config/brick-panel/env"
@@ -140,19 +145,19 @@ class Run(unittest.TestCase):
         self.assertEqual(self.log.read_text(), "systemctl --user start --no-block brick-panel-deploy.service\n")
 
     def test_deploy_keeps_the_env_files_mode(self):
-        env = self.tmp / ".config/lcars/env"
+        env = self.tmp / ".config/brick-panel/env"
         env.parent.mkdir(parents=True)
-        env.write_text("LCARS_HA_TOKEN=x\nLCARS_DEPLOY_BRANCH=feature/x\n")
+        env.write_text("BRICK_PANEL_TOKEN=x\nBRICK_PANEL_DEPLOY_BRANCH=feature/x\n")
         env.chmod(0o600)
         (env.parent / "env.tmp").write_text("left over\n")
         (env.parent / "env.tmp").chmod(0o666)
-        self.assertEqual(self.gate("deploy", "rpi_lcars", "master").returncode, 0)
+        self.assertEqual(self.gate("deploy", "brick-panel", "main").returncode, 0)
         self.assertEqual(stat.S_IMODE(env.stat().st_mode), 0o600)
-        self.assertEqual(env.read_text(), "LCARS_HA_TOKEN=x\nLCARS_DEPLOY_BRANCH=master\n")
+        self.assertEqual(env.read_text(), "BRICK_PANEL_TOKEN=x\nBRICK_PANEL_DEPLOY_BRANCH=main\n")
 
     def test_deploy_makes_a_new_env_file_600(self):
-        self.assertEqual(self.gate("deploy", "rpi_lcars", "master").returncode, 0)
-        self.assertEqual(stat.S_IMODE((self.tmp / ".config/lcars/env").stat().st_mode), 0o600)
+        self.assertEqual(self.gate("deploy", "brick-panel", "main").returncode, 0)
+        self.assertEqual(stat.S_IMODE((self.tmp / ".config/brick-panel/env").stat().st_mode), 0o600)
 
 
 class SetupHost(unittest.TestCase):
