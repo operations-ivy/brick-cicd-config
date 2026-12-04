@@ -2579,9 +2579,26 @@ class LampTest(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.lamp = lamp
+        # The shipped lamp.yaml has no lamp now (2026-12-04): its scenes, on a lamp.
         self.config = lamp.LampConfig.load(lamp.DEFAULT_FILE)
+        self.config.entity = "light.lamp"
         ha = lamp.HomeAssistant(f"http://127.0.0.1:{self.server.server_port}", "tok")
         self.it = lamp.Lamp(self.config, ha)
+
+    def test_the_shipped_config_has_no_lamp(self):
+        # COIN cleared (the user, 2026-12-04): the office lamp is brick1982's.
+        shipped = self.lamp.LampConfig.load(self.lamp.DEFAULT_FILE)
+        self.assertEqual(shipped.entity, "")
+        self.assertFalse(shipped.enabled)
+        self.assertTrue(self.config.enabled)
+
+    def test_an_empty_or_null_entity_is_no_lamp(self):
+        with tempfile.TemporaryDirectory() as d:
+            for text in ("entity:\n", 'entity: ""\n'):
+                with self.subTest(text=text):
+                    path = Path(d, "lamp.yaml")
+                    path.write_text(text)
+                    self.assertFalse(self.lamp.LampConfig.load(path).enabled)
 
     def test_single_toggles_and_answers_with_the_new_state(self):
         self.reply = [{"entity_id": "light.lamp", "state": "on"}]
