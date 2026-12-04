@@ -299,23 +299,29 @@ class GamesTests(unittest.TestCase):
                     "sega32x/Metal Head 32X (JU) [!].bin", "sega32x/languages/template/makefile",
                     "psp/Wipeout Pure (USA).iso", "psp/SLUS00664/EBOOT.PBP",
                     "psp/Crisis_Core_Final_Fantasy_VII_USA_READNFO_PSP-Googlecus.iso",
-                    "psp/Breath.of.Fire.III.EUR.PSP-PGS.iso",
+                    "psp/Breath.of.Fire.III.EUR.PSP-PGS.iso", "psp/Metal_Gear_Acid_2_USA_PSP-ARTiSAN.iso",
                     "Dreamcast/Shenmue (USA) (Disc 1).chd", "Dreamcast/Shenmue (USA) (Disc 2).chd",
                     "Dreamcast/Soulcalibur (USA).chd"):
             (self.roms / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.roms / rel).write_text("x")
+        (self.root / "playlists").mkdir()
+        (self.root / "playlists/Sega - Dreamcast.lpl").write_text("{}")  # from before Dreamcast went off
         counts = self.write()
-        self.assertEqual([counts[s] for s in ("segacd", "sega32x", "psp", "Dreamcast")], [1, 2, 3, 2])
+        # Dreamcast is off and Metal Gear Acid 2 hidden (the user, 2026-12-04: too slow on the Pi 4).
+        self.assertEqual([counts[s] for s in ("segacd", "sega32x", "psp", "Dreamcast")], [1, 2, 3, 0])
+        self.assertFalse((self.root / "playlists/Sega - Dreamcast.lpl").exists())
         self.assertEqual(self.items("Sega - Mega-CD - Sega CD")[0]["core_path"], games.PICODRIVE)
         self.assertEqual([i["label"] for i in self.items("Sega - 32X")], ["Doom", "Metal Head"])
         self.assertEqual(self.items("Sega - 32X")[0]["core_path"], games.PICODRIVE)
         # The PlayStation game converted for the PSP isn't a PSP game.
         self.assertEqual([i["label"] for i in self.items("Sony - PlayStation Portable")],
                          ["Breath of Fire III", "Crisis Core Final Fantasy VII", "Wipeout Pure"])
-        dc = self.items("Sega - Dreamcast")
-        self.assertEqual([i["label"] for i in dc], ["Shenmue", "Soulcalibur"])
-        self.assertEqual(Path(dc[0]["path"]), self.root / "m3u/Dreamcast/Shenmue (USA).m3u")
-        self.assertEqual(dc[0]["core_path"], games.FLYCAST)
+        # Dreamcast's discs are still read right, for when it comes back (streamed).
+        dreamcast = next(s for s in games.SYSTEMS if s.folder == "Dreamcast")
+        self.assertTrue(dreamcast.off)
+        dc = games.games(dreamcast, self.roms, self.root / "m3u")
+        self.assertEqual([label for _, label in dc], ["Shenmue", "Soulcalibur"])
+        self.assertEqual(dc[0][0], self.root / "m3u/Dreamcast/Shenmue (USA).m3u")
 
     def test_neo_geo_lists_the_games_the_core_will_start_once_its_bios_is_there(self):
         def crc(data):
