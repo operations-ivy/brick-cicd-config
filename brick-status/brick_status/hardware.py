@@ -36,7 +36,7 @@ def watch_buttons(device_name: str, on_key: Callable[[int], None],
     """Call on_key(code) for each key press on the named input device, forever,
     and on_release(code) for each key-up. Key-downs of the `undebounced` codes
     skip the Debouncer: their owner tells bounce from a quick second press
-    itself (the lamp button's double press is one).
+    itself (none do now; the old lamp button's double press did).
 
     The device is grabbed so presses only reach brick-status, not Chromium
     (Space would scroll the page, arrows would move around it).

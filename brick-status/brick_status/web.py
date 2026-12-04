@@ -20,7 +20,6 @@ from .metrics import CONTENT_TYPE
 if TYPE_CHECKING:
     from .bus_view import BusView
     from .cameras import CameraWatch
-    from .lamp import LampWatch
 
 STATIC = (Path(__file__).parent / "static").resolve()
 # Changes every time brick-status starts, e.g. after a deploy; the page
@@ -60,7 +59,7 @@ def crt_playlist(settings) -> dict:
             "activity": entry("activity"), "activity_log": entry("activity-log")}
 
 
-def serve(settings, board, status, lamp_watch: "LampWatch | None" = None, show: "Show | None" = None,
+def serve(settings, board, status, show: "Show | None" = None,
           camera_watch: "CameraWatch | None" = None, bus_view: "BusView | None" = None) -> None:
     crt = crt_playlist(settings)
     activity = lights.Activity(settings.plasma_url)
@@ -84,7 +83,6 @@ def serve(settings, board, status, lamp_watch: "LampWatch | None" = None, show: 
                     "crt": crt,
                     "crt_full": board.crt_full,
                     "activity": activity.running(),
-                    "lamp": lamp_watch.get() if lamp_watch is not None else None,
                     "cameras": camera_watch.get() if camera_watch is not None else [],
                     # What's firing on the notification bus (bus_view.py); None when it's off.
                     "bus": bus_view.get() if bus_view is not None else None,

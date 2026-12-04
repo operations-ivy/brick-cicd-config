@@ -919,20 +919,20 @@ class MetricsTest(unittest.TestCase):
         from brick_status.config import KEY_CHECK_SIDE
         self.assertEqual(button_name(KEY_CHECK_SIDE), "check_side")
         self.assertEqual(button_name(KEY_LEFT), "left")
-        from brick_status.config import KEY_LAMP
-        self.assertEqual(button_name(KEY_LAMP), "lamp")
+        from brick_status.config import KEY_COIN
+        self.assertEqual(button_name(KEY_COIN), "coin")
         from brick_status.config import KEY_PARTY
         self.assertEqual(button_name(KEY_PARTY), "party")
         self.assertEqual(button_name(999), "other")
 
     def test_the_check_and_party_buttons(self):
-        from brick_status.config import BUTTON_KEYS, CRT_BUTTON, KEY_CHECK_SIDE, KEY_LAMP, KEY_PARTY, KEY_WAKE
+        from brick_status.config import BUTTON_KEYS, CRT_BUTTON, KEY_CHECK_SIDE, KEY_COIN, KEY_PARTY, KEY_WAKE
         self.assertEqual(CRT_BUTTON, 5)  # the bottom row's right-hand button (#193)
         self.assertEqual(KEY_PARTY, 24)  # 1UP, KEY_O
         self.assertEqual(KEY_CHECK_SIDE, 28)  # the right side, ENT, KEY_ENTER
-        for key in (KEY_CHECK_SIDE, KEY_LAMP, KEY_PARTY, KEY_WAKE):
+        for key in (KEY_CHECK_SIDE, KEY_COIN, KEY_PARTY, KEY_WAKE):
             self.assertNotIn(key, BUTTON_KEYS)
-        self.assertEqual(len({KEY_CHECK_SIDE, KEY_LAMP, KEY_PARTY, KEY_WAKE}), 4)
+        self.assertEqual(len({KEY_CHECK_SIDE, KEY_COIN, KEY_PARTY, KEY_WAKE}), 4)
 
     def test_the_nodes_button_lights_by_the_worst_reading(self):
         from brick_status import lights
@@ -953,20 +953,6 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(board_metrics.http_path("/wp-login.php"), "other")
         self.assertEqual(board_metrics.http_path("/metrics"), "/metrics")
 
-class FakeHA:
-    """Home Assistant's light calls, recorded; state() answers with `state`."""
-
-    def __init__(self, state):
-        self._state, self.calls = state, []
-
-    def state(self, entity):
-        return self._state
-
-    def call(self, service, entity, **data):
-        self.calls.append((service, data))
-        return True, "on"
-
-
 class PartyTest(unittest.TestCase):
     def test_twenty_seconds_then_done(self):
         self.assertEqual(party.SECONDS, 20.0)  # the user, 2026-11-08
@@ -985,71 +971,10 @@ class PartyTest(unittest.TestCase):
         show = party.Show(clock=clock)
         self.assertTrue(show.start())
         clock.now += 6
-        self.assertFalse(show.start())  # not a new show: no second lamp party
+        self.assertFalse(show.start())  # not a new show
         self.assertAlmostEqual(show.remaining(), party.SECONDS)
         clock.now += party.SECONDS + 0.1
         self.assertFalse(show.on())
-
-    def test_the_lamp_goes_back_as_it_was(self):
-        cases = [
-            ({"state": "off", "attributes": {}}, ("turn_off", {"transition": 1})),
-            ({"state": "on", "attributes": {"brightness": 140, "color_mode": "color_temp", "color_temp_kelvin": 2700}},
-             ("turn_on", {"transition": 1, "brightness": 140, "color_temp_kelvin": 2700})),
-            ({"state": "on", "attributes": {"brightness": 178, "color_mode": "xy", "xy_color": [0.17, 0.7]}},
-             ("turn_on", {"transition": 1, "brightness": 178, "xy_color": [0.17, 0.7]})),
-            ({"state": "on", "attributes": {"brightness": 13, "color_mode": "hs", "hs_color": [30, 80]}},
-             ("turn_on", {"transition": 1, "brightness": 13, "hs_color": [30, 80]})),
-            ({"state": "unavailable", "attributes": {}}, ("turn_off", {"transition": 1})),
-        ]
-        for state, wanted in cases:
-            self.assertEqual(party.restore_call(state), wanted, state)
-
-    def test_colours_for_a_colour_lamp_a_flicker_for_a_white_one(self):
-        colour = {"attributes": {"supported_color_modes": ["color_temp", "xy"]}}
-        white = {"attributes": {"supported_color_modes": ["color_temp"]}}
-        self.assertEqual(party.party_call(colour, 0)["rgb_color"], party.COLOURS[0])
-        self.assertEqual(party.party_call(colour, len(party.COLOURS))["rgb_color"], party.COLOURS[0])
-        self.assertNotIn("rgb_color", party.party_call(white, 0))
-        self.assertEqual([party.party_call(white, i)["brightness_pct"] for i in range(3)], [100, 15, 100])
-
-    def test_the_party_runs_while_the_show_is_on_then_restores(self):
-        clock = FakeClock()
-        show = party.Show(clock=clock)
-        before = {"state": "on", "attributes": {"brightness": 140, "color_mode": "color_temp",
-                                                "color_temp_kelvin": 2700, "supported_color_modes": ["xy", "color_temp"]}}
-        ha = FakeHA(before)
-
-        def sleep(seconds):
-            clock.now += seconds
-
-        show.start()
-        party.LampParty(ha, "light.lamp", show, sleep=sleep).run()
-        services = [s for s, _ in ha.calls]
-        steps = int(party.SECONDS / party.STEP) + 1
-        self.assertEqual(services, ["turn_on"] * (steps + 1))  # the last one puts the lamp back
-        self.assertIn("rgb_color", ha.calls[0][1])
-        self.assertEqual(ha.calls[-1], ("turn_on", {"transition": 1, "brightness": 140, "color_temp_kelvin": 2700}))
-
-    def test_an_unreadable_lamp_stays_out_of_the_show(self):
-        clock = FakeClock()
-        show = party.Show(clock=clock)
-        show.start()
-        ha = FakeHA(None)
-        party.LampParty(ha, "light.lamp", show, sleep=lambda s: None).run()
-        self.assertEqual(ha.calls, [])  # nothing changed, so nothing to put back
-
-    def test_the_lamp_is_put_back_even_if_the_show_breaks(self):
-        clock = FakeClock()
-        show = party.Show(clock=clock)
-        show.start()
-        ha = FakeHA({"state": "off", "attributes": {"supported_color_modes": ["xy"]}})
-
-        def sleep(seconds):
-            raise RuntimeError("boom")
-
-        with self.assertRaises(RuntimeError):
-            party.LampParty(ha, "light.lamp", show, sleep=sleep).run()
-        self.assertEqual(ha.calls[-1], ("turn_off", {"transition": 1}))
 
     def test_the_sound_fills_the_show_and_never_clips(self):
         samples = party_sound.synth()
@@ -1088,7 +1013,7 @@ class PartyTest(unittest.TestCase):
         self.assertIn("ctx.fillText(partyName", page)
 
     def test_main_never_rebinds_a_module_name(self):
-        # A local named like a module (party = party.LampParty(...)) makes that
+        # A local named like a module (party = party.Show(...)) makes that
         # module unreachable in main(): brick-status would die at start, and
         # nothing else here runs main().
         import ast
@@ -2480,10 +2405,10 @@ class SideButtonTest(unittest.TestCase):
         self.assertEqual(self.board.mode(sunday), IDLE)  # 12 hours from 8 PM, past 00:00-06:00
 
 
-class LampGesturesTest(unittest.TestCase):
+class GesturesTest(unittest.TestCase):
     def run_events(self, events, until):
         """events: (t, "down"|"up"); polled every 10 ms up to `until`."""
-        from brick_status.lamp import Gestures
+        from brick_status.gestures import Gestures
         g, out, i, t = Gestures(0.4, 0.8), [], 0, 0.0
         events = sorted(events)
         while t <= until:
@@ -2522,7 +2447,7 @@ class LampGesturesTest(unittest.TestCase):
 
     def test_a_quick_double_press_is_a_double(self):
         # 60 ms between them: inside the board Debouncer's window, which the
-        # lamp key skips.
+        # undebounced keys skip.
         out = self.run_events([(1.0, "down"), (1.1, "up"), (1.16, "down"), (1.26, "up")], 3)
         self.assertEqual(out, [(1.3, "double")])
 
@@ -2536,7 +2461,7 @@ class LampGesturesTest(unittest.TestCase):
         self.assertEqual(out, [(1.8, "long")])
 
     def test_it_keeps_the_last_press_for_the_log(self):
-        from brick_status.lamp import Gestures
+        from brick_status.gestures import Gestures
         g = Gestures()
         g.press(1.0)
         g.release(1.1)
@@ -2546,130 +2471,6 @@ class LampGesturesTest(unittest.TestCase):
         self.assertAlmostEqual(held, 0.01)
         self.assertAlmostEqual(gap, 0.05)
         self.assertTrue(bounce)
-
-
-class LampTest(unittest.TestCase):
-    """The lamp's actions against a fake Home Assistant."""
-
-    def setUp(self):
-        import http.server
-
-        from brick_status import lamp
-
-        calls = self.calls = []
-        self.status, self.reply, self.delay = 200, [], 0.0
-        test = self
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                calls.append((self.path, self.headers["Authorization"], body))
-                pytime.sleep(test.delay)  # the bulb's Bluetooth write, or a reconnect
-                data = json.dumps(test.reply).encode()
-                self.send_response(test.status)
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-            def log_message(self, *args):
-                pass
-
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
-        self.lamp = lamp
-        # The shipped lamp.yaml has no lamp now (2026-12-04): its scenes, on a lamp.
-        self.config = lamp.LampConfig.load(lamp.DEFAULT_FILE)
-        self.config.entity = "light.lamp"
-        ha = lamp.HomeAssistant(f"http://127.0.0.1:{self.server.server_port}", "tok")
-        self.it = lamp.Lamp(self.config, ha)
-
-    def test_the_shipped_config_has_no_lamp(self):
-        # COIN cleared (the user, 2026-12-04): the office lamp is brick1982's.
-        shipped = self.lamp.LampConfig.load(self.lamp.DEFAULT_FILE)
-        self.assertEqual(shipped.entity, "")
-        self.assertFalse(shipped.enabled)
-        self.assertTrue(self.config.enabled)
-
-    def test_an_empty_or_null_entity_is_no_lamp(self):
-        with tempfile.TemporaryDirectory() as d:
-            for text in ("entity:\n", 'entity: ""\n'):
-                with self.subTest(text=text):
-                    path = Path(d, "lamp.yaml")
-                    path.write_text(text)
-                    self.assertFalse(self.lamp.LampConfig.load(path).enabled)
-
-    def test_single_toggles_and_answers_with_the_new_state(self):
-        self.reply = [{"entity_id": "light.lamp", "state": "on"}]
-        self.assertEqual(self.it.do("single"), "lamp-on")
-        self.assertEqual(self.calls, [("/api/services/light/toggle", "Bearer tok", {"entity_id": "light.lamp"})])
-        self.reply = [{"entity_id": "light.lamp", "state": "off"}]
-        self.assertEqual(self.it.do("single"), "lamp-off")
-
-    def test_double_steps_through_the_scenes_and_wraps(self):
-        n = len(self.config.scenes)
-        answers = [self.it.do("double") for _ in range(n + 1)]
-        self.assertEqual(answers, [f"lamp-scene-{i + 1}" for i in range(n)] + ["lamp-scene-1"])
-        path, _, body = self.calls[-1]
-        self.assertEqual(path, "/api/services/light/turn_on")
-        self.assertNotIn("name", body)  # the name is for the logs, not Home Assistant
-        self.assertEqual(body["entity_id"], "light.lamp")
-
-    def test_long_is_the_dim_warm_night_light(self):
-        self.assertEqual(self.it.do("long"), "lamp-night")
-        body = self.calls[-1][2]
-        self.assertLessEqual(body["brightness_pct"], 10)
-        self.assertLessEqual(body["color_temp_kelvin"], 2200)
-
-    def test_the_button_times_gestures_and_answers_off_its_thread(self):
-        clock = FakeClock()
-        done = threading.Event()
-        answers = []
-
-        def answered(gesture, answer):
-            answers.append((gesture, answer))
-            done.set()
-
-        self.reply = [{"entity_id": "light.lamp", "state": "on"}]
-        button = self.lamp.LampButton(self.it, self.lamp.Gestures(0.4, 0.8), answered, clock=clock)
-        button.press()
-        clock.now += 0.1
-        button.release()
-        button.tick()
-        self.assertEqual(answers, [])  # still waiting for a second press
-        clock.now += 0.5
-        button.tick()
-        self.assertTrue(done.wait(5))
-        self.assertEqual(answers, [("single", "lamp-on")])
-
-    def test_refused_or_unreachable_answers_amber(self):
-        self.status = 401
-        self.assertEqual(self.it.do("single"), "lamp-unreachable")
-        down = self.lamp.Lamp(self.config, self.lamp.HomeAssistant("http://127.0.0.1:9", "tok", timeout=1))
-        self.assertEqual(down.do("long"), "lamp-unreachable")
-        none = self.lamp.Lamp(self.config, self.lamp.HomeAssistant("http://127.0.0.1:9", ""))
-        self.assertEqual(none.do("single"), "lamp-unreachable")
-
-    def test_a_slow_bluetooth_write_still_counts(self):
-        # Home Assistant answers a call only once the bulb has it: ~10 s after a
-        # dropped link. The call waits call_timeout (12 s), not the read's timeout.
-        self.assertEqual(self.lamp.HomeAssistant("http://ha", "tok").call_timeout, 12.0)
-        self.delay = 0.5
-        self.reply = [{"entity_id": "light.lamp", "state": "on"}]
-        url = f"http://127.0.0.1:{self.server.server_port}"
-        slow = self.lamp.Lamp(self.config, self.lamp.HomeAssistant(url, "tok", timeout=0.2, call_timeout=2))
-        self.assertEqual(slow.do("single"), "lamp-on")
-        hasty = self.lamp.Lamp(self.config, self.lamp.HomeAssistant(url, "tok", timeout=2, call_timeout=0.2))
-        self.assertEqual(hasty.do("single"), "lamp-unreachable")
-
-    def test_every_answer_is_a_board_display(self):
-        import yaml
-        displays = yaml.safe_load((Path(__file__).resolve().parents[2] / "brick-plasma" / "displays" /
-                                   "board.yaml").read_text())["displays"]
-        answers = {"lamp-on", "lamp-off", "lamp-night", "lamp-unreachable"}
-        answers |= {f"lamp-scene-{i + 1}" for i in range(len(self.config.scenes))}
-        self.assertLessEqual(answers, set(displays))
 
 
 class WifiWatchdogTest(unittest.TestCase):
@@ -2737,44 +2538,23 @@ class WifiWatchdogTest(unittest.TestCase):
         self.assertEqual(self.metric("brick_wifi_watchdog_networkmanager_restarts_total"), 1)
 
 
-class LampReadTest(unittest.TestCase):
-    """lamp.HomeAssistant.read and LampWatch: the lamp's state for the board."""
+class HomeAssistantTest(unittest.TestCase):
+    """home_assistant.HomeAssistant.state: the Ring batteries' fallback."""
 
-    def answer(self, body):
-        from unittest import mock
-        response = mock.MagicMock()
-        response.__enter__.return_value.read.return_value = json.dumps(body).encode()
-        return mock.patch("urllib.request.urlopen", return_value=response)
+    def test_a_state_is_read_with_the_token(self):
+        from brick_status.home_assistant import HomeAssistant
+        body = io.BytesIO(json.dumps({"state": "71", "attributes": {}}).encode())
+        with mock.patch("urllib.request.urlopen", return_value=body) as urlopen:
+            self.assertEqual(HomeAssistant("http://ha/", "t").state("sensor.x")["state"], "71")
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "http://ha/api/states/sensor.x")
+        self.assertEqual(request.get_header("Authorization"), "Bearer t")
 
-    def test_on_with_brightness_and_colour(self):
-        from brick_status import lamp
-        ha = lamp.HomeAssistant("http://ha", "token")
-        with self.answer({"state": "on", "attributes": {"brightness": 128, "color_temp_kelvin": 2700}}):
-            self.assertEqual(ha.read("light.lamp"), {"on": True, "brightness_pct": 50, "kelvin": 2700})
-
-    def test_off_has_no_brightness(self):
-        from brick_status import lamp
-        with self.answer({"state": "off", "attributes": {}}):
-            self.assertEqual(lamp.HomeAssistant("http://ha", "t").read("light.lamp"),
-                             {"on": False, "brightness_pct": None, "kelvin": None})
-
-    def test_unreachable_or_no_token_is_none(self):
-        from unittest import mock
-        from brick_status import lamp
-        self.assertIsNone(lamp.HomeAssistant("http://ha", "").read("light.lamp"))
+    def test_no_token_or_no_answer_is_none(self):
+        from brick_status.home_assistant import HomeAssistant
+        self.assertIsNone(HomeAssistant("http://ha", "").state("sensor.x"))
         with mock.patch("urllib.request.urlopen", side_effect=OSError("down")):
-            self.assertIsNone(lamp.HomeAssistant("http://ha", "t").read("light.lamp"))
-
-    def test_watch_keeps_the_last_read(self):
-        from unittest import mock
-        from brick_status import lamp
-        ha = mock.Mock()
-        ha.read.return_value = {"on": True, "brightness_pct": 5, "kelvin": 2000}
-        watch = lamp.LampWatch(ha, "light.lamp")
-        self.assertIsNone(watch.get())
-        watch.refresh()
-        self.assertEqual(watch.get()["brightness_pct"], 5)
-        ha.read.assert_called_once_with("light.lamp")
+            self.assertIsNone(HomeAssistant("http://ha", "t").state("sensor.x"))
 
 
 class CameraWatchTest(unittest.TestCase):

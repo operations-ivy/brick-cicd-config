@@ -8,7 +8,7 @@
 <style>
   /* The redesign candidate (brick-cicd-config#45): one screen, laid out by what
      the cluster's metrics, logs and traces show gets used (2026-11-07): the lamp
-     and the speaker first, then the Jenkins work that matters, and health only
+     (gone since 2026-12-04) and the speaker first, then the Jenkins work that matters, and health only
      as exceptions. Hackery / cyberpunk / pixel: VT323 (OFL, vendored), neon on
      black, a raster over everything. */
   @font-face { font-family: "VT323"; font-weight: 400; src: url(/static/vendor/fonts/vt323-400.woff2) format("woff2"); }
@@ -161,17 +161,15 @@
   .srow .prog .bar { --n: 20; height: 0.45em; --s: var(--cyan); }
   .srow .prog.count { grid-template-columns: auto; }
 
-  /* Segment bars: the pixel meter used by the lamp, the speaker and the nodes. */
+  /* Segment bars: the pixel meter used by the speaker and the nodes. */
   .bar { display: grid; grid-template-columns: repeat(var(--n, 10), 1fr); gap: 0.12em; height: 0.75em; }
   .bar i { background: var(--edge); }
   .bar i.on { background: var(--s); box-shadow: 0 0 0.3em var(--s); }
 
-  /* The lamp: the board's most pressed button (69 presses a week). */
-  /* Lamp and speaker: one tile, a line each (the user, 2026-11-07). No picture:
-     the lamp's bar glows in its own colour (warm amber to cool white). */
-  .lamp { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 0.5em; align-items: center; }
+  /* Speaker and Ring cameras: one tile, a line each (the user, 2026-11-07; the
+     lamp's line went 2026-12-04, when the office lamp became brick1982's). */
   .big { font-size: 1.1em; line-height: 1; color: var(--s); white-space: nowrap; }
-  #lamp .bar, #vol .bar, #cams .bar { height: 0.45em; }
+  #vol .bar, #cams .bar { height: 0.45em; }
   .small { font-size: 0.78em; color: var(--dim); }
 
   /* The speaker: the volume page is the most used page after Prometheus. */
@@ -225,7 +223,7 @@
   .crt, .crt * { cursor: none !important; }
 
   /* The nodes: a strip under SHIPPED, in the right half (the user, 2026-12-02:
-     the left half is the lamp, speaker and Ring cameras), its summary on up to
+     the left half is the speaker and Ring cameras), its summary on up to
      two lines. Before: along the whole bottom (#45), one line for all of them (the
      user, 2026-11-29: how many are fine, the fullest disk, the hottest against
      its own limit), and a row only for a node with a reading that's off.
@@ -252,7 +250,7 @@
   :is(.node, .ncard) .v.dsk.warn { color: var(--amber); } :is(.node, .ncard) .v.dsk.fail { color: var(--red); }
   .node .bar.dsk { height: 0.7em; }
 
-  /* Button 5: every node in full, over the CRT, the lamp and the strip. The
+  /* Button 5: every node in full, over the CRT, the speaker and the strip. The
      CRT's full screen (button 6) still wins: it's only hidden when it isn't. */
   body.nodes-full main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   body.nodes-full:not(.crt-full) #crt, body.nodes-full #ls-panel, body.nodes-full #nodes-panel { display: none; }
@@ -315,14 +313,14 @@
 <main>
   <div class="crt panel" id="crt"><h2>CRT</h2><div class="glass"><div id="term"></div><div id="term-log"></div></div><div class="label" id="crt-label"></div></div>
   <div class="panel" id="main-panel"><h2 id="main-title">SHIPPED</h2><div id="main-list"></div><canvas id="static"></canvas></div>
-  <div class="panel" id="ls-panel"><h2>LAMP · SPEAKER · RING</h2><div id="lamp"></div><div id="vol"></div><div id="cams"></div></div>
+  <div class="panel" id="ls-panel"><h2>SPEAKER · RING</h2><div id="vol"></div><div id="cams"></div></div>
   <div class="nodes panel" id="nodes-panel"><h2>NODES</h2></div>
 </main>
 <canvas id="party" hidden></canvas>
 <canvas id="static-full"></canvas>
 <footer>
   <div class="pad" id="pad"></div>
-  <div class="hint"><b>LAMP</b> tap · 2×: scene · hold: night &nbsp; <b>1UP</b> <span id="party-name">PARTY</span><br>
+  <div class="hint"><b>1UP</b> <span id="party-name">PARTY</span><br>
     <b>SIDE</b> sleep / wake &nbsp; <b>ENT</b> 2×: check &nbsp; <b>STICK</b> ← → screens</div>
 </footer>
 
@@ -514,25 +512,6 @@ function detail(s, groups) {
                    : `<div class="note">no data</div>`;
     return `<div class="heading">${title}</div>${rows}`;
   }).join("")}</div>`;
-}
-
-// Warm to cool: a 2000 K lamp glows amber, 6500 K near white.
-function lampColour(k) {
-  if (!k) return "var(--amber)";
-  const t = Math.max(0, Math.min(1, (k - 2000) / 4500));
-  const mix = (a, b) => Math.round(a + (b - a) * t);
-  return `rgb(${mix(255, 220)}, ${mix(170, 240)}, ${mix(40, 255)})`;
-}
-
-function lampPanel(l) {
-  if (!l) return `<div class="lamp"><span class="tag">LAMP</span><div class="big" style="--s:var(--slate)">OFFLINE</div>
-                  <span class="small">no answer from Home Assistant</span></div>`;
-  const pct = l.on ? (l.brightness_pct ?? 100) : 0;
-  const kelvin = l.kelvin ? `${l.kelvin} K` : "";
-  return `<div class="lamp ${l.on ? "on" : ""}"><span class="tag">LAMP</span>
-    <div class="big glow" style="--s:${l.on ? "var(--amber)" : "var(--dim)"}">${l.on ? "ON " + pct + "%" : "OFF"}</div>
-    <div class="bar" style="--s:${lampColour(l.kelvin)}">${segs(10, Math.ceil(pct / 10))}</div>
-    <span class="small">${kelvin}</span></div>`;
 }
 
 let vol = null;
@@ -771,10 +750,9 @@ function render(s) {
   document.body.classList.toggle("alarm", s.overall === "fail");
   const found = findAnomalies(s);
   setHTML("summary", summary(s, found));
-  setHTML("lamp", lampPanel(s.lamp));
   setHTML("cams", camsPanel(s.cameras));
   const cams = (s.cameras || []).map(c => camState(c.battery)).filter(x => x === "warn" || x === "fail");
-  setState("ls-panel", worst([s.lamp ? (s.lamp.on ? "warn" : "ok") : "unknown", ...cams]));
+  setState("ls-panel", worst(["ok", ...cams]));
 
   const view = s.view || "overview";
   if (lastView !== null && view !== lastView) tuneIn();

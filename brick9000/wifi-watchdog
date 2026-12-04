@@ -3,7 +3,7 @@
 #
 # brcmfmac on brick9000 can lose the access point's group key (2026-11-07,
 # after 11.8 days associated): unicast keeps working, so the cluster's scrapes
-# and the lamp button look fine, but no broadcast or multicast frame is
+# and the buttons look fine, but no broadcast or multicast frame is
 # received, ARP requests included, so any machine that doesn't already know
 # brick9000's MAC can't reach it ("no route to host"). Re-activating the
 # connection gets a fresh group key. A home LAN always has some broadcast

@@ -40,12 +40,12 @@ KEY_WAKE = 1
 # starts Jenkins' check-all job (check.py; the user, 2026-11-12). No game uses
 # it. Button 6 was the check button too until the CRT took it (2026-11-29).
 KEY_CHECK_SIDE = 28
-# The cabinet's front-right button (1UP, KEY_O): ten seconds of light show on
-# the buttons, the screen and the lamp (party.py, #152). Checked on the hardware.
+# The cabinet's front-right button (1UP, KEY_O): twenty seconds of light show on
+# the buttons and the screen (party.py, #152). Checked on the hardware.
 KEY_PARTY = 24
-# The cabinet's front-left button (COIN, KEY_I): the Hue lamp beside it, by
-# single, double and long press (lamp.py).
-KEY_LAMP = 23
+# The cabinet's front-left button (COIN, KEY_I): free since the office lamp
+# became brick1982's (2026-12-04); any press is input, nothing more.
+KEY_COIN = 23
 
 
 def _ints(value: str) -> list[int]:
@@ -88,11 +88,11 @@ class Settings:
     # The check button's job, and Jenkins' webhook secret (install.sh's
     # copy for brick9000's Jenkins jobs; never logged).
     check_job: str = "check-all"
-    # The front-left button's lamp, through Home Assistant as its Board user
-    # (the token is in the env file, put there by home-assistant's scripts/setup).
+    # Home Assistant, as its Board user, for the Ring cameras' batteries when
+    # Kafka can't give them (the token is in the env file, put there by
+    # home-assistant's scripts/setup).
     ha_url: str = "https://homeassistant.brick.nozdormu.cloud"
     ha_token: str = ""
-    lamp_file: str = ""
     # The Ring cameras' batteries from Kafka's home-assistant.batteries
     # (cameras.py), over the cluster's LAN listener: TLS from the cluster CA
     # and the brick-status KafkaUser's password (both put on brick9000 by
@@ -178,7 +178,6 @@ class Settings:
         s.check_job = env("BRICK_STATUS_CHECK_JOB", s.check_job)
         s.ha_url = env("BRICK_STATUS_HA_URL", s.ha_url).rstrip("/")
         s.ha_token = env("BRICK_STATUS_HA_TOKEN", s.ha_token)
-        s.lamp_file = env("BRICK_STATUS_LAMP_FILE", s.lamp_file)
         s.kafka_bootstrap = env("BRICK_STATUS_KAFKA_BOOTSTRAP", s.kafka_bootstrap)
         s.kafka_topic = env("BRICK_STATUS_KAFKA_TOPIC", s.kafka_topic)
         s.kafka_user = env("BRICK_STATUS_KAFKA_USER", s.kafka_user)

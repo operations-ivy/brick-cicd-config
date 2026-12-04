@@ -18,10 +18,10 @@ from pathlib import Path
 import structlog
 
 from . import board_metrics as bm
-from . import (bus, bus_view, cameras, check, checks, host, lamp, lights, logs, night_shift, notify, party,
+from . import (bus, bus_view, cameras, check, checks, home_assistant, host, lights, logs, night_shift, notify, party,
                party_sound, shipped, side, since, units, web)
 from .board import ACTIVE, QUIET, Board
-from .config import (BUTTON_ACTIONS, BUTTON_KEYS, CRT_BUTTON, KEY_CHECK_SIDE, KEY_LAMP, KEY_LEFT, KEY_PARTY,
+from .config import (BUTTON_ACTIONS, BUTTON_KEYS, CRT_BUTTON, KEY_CHECK_SIDE, KEY_COIN, KEY_LEFT, KEY_PARTY,
                      KEY_RIGHT, KEY_WAKE, VIEWS, Settings)
 from .hardware import Screen, watch_buttons
 
@@ -121,7 +121,7 @@ def poll(settings: Settings, status: Status, wake: threading.Event) -> None:
         time.sleep(settings.poll_seconds)
 
 
-NAMED_KEYS = {KEY_WAKE: "side", KEY_CHECK_SIDE: "check_side", KEY_LAMP: "lamp", KEY_PARTY: "party",
+NAMED_KEYS = {KEY_WAKE: "side", KEY_CHECK_SIDE: "check_side", KEY_COIN: "coin", KEY_PARTY: "party",
               KEY_LEFT: "left", KEY_RIGHT: "right"}
 
 
@@ -188,22 +188,10 @@ def main() -> None:
         started = check.start_job(settings.jenkins_url, settings.check_job, settings.webhook_secret_file)
         plasma.answer("check-started" if started else "check-unreachable")
 
-    lamp_config = lamp.LampConfig.load(settings.lamp_file or lamp.DEFAULT_FILE)
-    home_assistant = lamp.HomeAssistant(settings.ha_url, settings.ha_token)
-    lamp_watch = lamp.LampWatch(home_assistant, lamp_config.entity) if lamp_config.enabled else None
-    camera_watch = cameras.CameraWatch(home_assistant, settings.board_file, start_kafka_batteries(settings))
-
-    def lamp_answered(gesture: str, answer: str) -> None:
-        bm.LAMP.inc(gesture=gesture, result="unreachable" if answer == lamp.UNREACHABLE else "ok")
-        # The lamp works in quiet hours too (that's when the night light is
-        # for), but the button lights stay dark then.
-        if board.mode(time.time()) != QUIET:
-            plasma.answer(answer)
-        if lamp_watch:
-            lamp_watch.poke()  # the board shows the new state within a couple of seconds
+    ha = home_assistant.HomeAssistant(settings.ha_url, settings.ha_token)
+    camera_watch = cameras.CameraWatch(ha, settings.board_file, start_kafka_batteries(settings))
 
     show = party.Show()
-    lamp_party = party.LampParty(home_assistant, lamp_config.entity, show)
     sound = party_sound.Player(Path(settings.party_sound))
     threading.Thread(target=sound.prepare, daemon=True).start()
 
@@ -212,31 +200,17 @@ def main() -> None:
         plasma.party()
         sound.play()
         log.info("party started", fresh=fresh)
-        if fresh and lamp_config.enabled:
-            threading.Thread(target=lamp_party.run, daemon=True).start()
-
-    lamp_button = lamp.LampButton(
-        lamp.Lamp(lamp_config, home_assistant),
-        lamp.Gestures(lamp_config.double_seconds, lamp_config.long_seconds), lamp_answered)
 
     side_button = side.SideButton(board, settings.long_wake_seconds, settings.side_long_seconds,
                                   changed=wake.set)
 
     def on_release(code: int) -> None:
-        if code == KEY_LAMP:
-            lamp_button.release()
-        elif code == KEY_WAKE:
+        if code == KEY_WAKE:
             side_button.release()
 
     def on_key(code: int) -> None:
         now = time.time()
         bm.BUTTONS.inc(button=button_name(code))
-        if code == KEY_LAMP:
-            # Not while a game is open (COIN is a game's button then). It
-            # doesn't wake the board: the lamp is for the room, not the screen.
-            if lamp_config.enabled and not os.path.exists(settings.retro_flag):
-                lamp_button.press()
-            return
         if code == KEY_PARTY:
             # Any time, quiet hours too; not while a game is open (1UP is a
             # game's button then).
@@ -276,15 +250,12 @@ def main() -> None:
 
     threading.Thread(target=poll, args=(settings, status, wake), daemon=True).start()
     threading.Thread(target=watch_buttons,
-                     args=(settings.input_device_name, on_key, on_release, {KEY_LAMP}),
+                     args=(settings.input_device_name, on_key, on_release, set()),
                      daemon=True).start()
-    threading.Thread(target=lamp_button.run, daemon=True).start()
     threading.Thread(target=side_button.run, daemon=True).start()
-    if lamp_watch:
-        threading.Thread(target=lamp_watch.run, daemon=True).start()
     threading.Thread(target=camera_watch.run, daemon=True).start()
     view = bus_view.start(settings, settings.board_file)
-    threading.Thread(target=web.serve, args=(settings, board, status, lamp_watch, show, camera_watch, view),
+    threading.Thread(target=web.serve, args=(settings, board, status, show, camera_watch, view),
                      daemon=True).start()
     log.info("brick-status up", prometheus=settings.prometheus_url,
              board=f"http://{settings.http_host}:{settings.http_port}")

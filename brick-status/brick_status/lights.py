@@ -138,7 +138,7 @@ class Plasma:
 
     def party(self) -> None:
         """The party button's show (party.py), from its own sender so a
-        lamp or check answer can't cut it short. The display sets its
+        check answer can't cut it short. The display sets its
         length (party.SECONDS); sending it again starts it again."""
         self._send({"pattern": "party"}, "party")
 

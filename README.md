@@ -518,18 +518,11 @@ button (Enter, `KEY_ENTER`) twice within 1.5 seconds starts the `check-all` Jenk
 from `~/.config/brick-jenkins/secrets/webhook_secret`. One press only arms it
 (a white flash); the lights then answer blue (started) or amber (Jenkins
 unreachable), show the job's stages, and end green (passed, 30 s) or red
-(failed, 5 min). The front-left button (Coin, `KEY_I`) works the Hue lamp beside
-the cabinet through Home Assistant (`brick-status/lamp.yaml`, `lamp.py`): one
-press toggles it, two within 0.4 s step through the scenes (bright, relax,
-hacker green), and holding it 0.8 s sets the night light (5 %, 2000 K). The
-lights answer warm (on), dim (off), each scene's colour, a slow orange pulse
-(night) or amber (Home Assistant unreachable: the lamp is a Bluetooth bulb
-driven through brick2000, so it's out of reach while the cluster is). It
-calls Home Assistant as its **Board** user, `BRICK_STATUS_HA_TOKEN` in the env
-file, which home-assistant's `scripts/setup` puts there. It works during quiet
-hours (the lights stay dark), doesn't wake the board, and does nothing while
-a game is open.
-Under the lamp and the speaker, the Ring cameras' batteries (`board.yaml`'s
+(failed, 5 min). The front-left button (Coin, `KEY_I`) is free: it worked the Hue lamp beside
+the cabinet through Home Assistant until that lamp became brick1982's
+(2026-12-04), which drives it over its own Bluetooth with its own shows
+(brick-panel).
+Under the speaker, the Ring cameras' batteries (`board.yaml`'s
 `cameras`, `cameras.py`): amber under 25 %, red under 10 %. Home Assistant
 writes each battery change to Kafka's `home-assistant.batteries`, and the board
 reads it over the cluster's LAN listener (`brick2000.local:31090,bricktop.local:31090`, TLS and the
@@ -544,8 +537,7 @@ twenty seconds of everything at once. The button lights play brick-plasma's
 page lays colour floods and pixel fireworks over itself with the party name in
 the middle (`BRICK_STATUS_PARTY_NAME` in the env file, PARTY if unset), the
 speaker plays a chiptune synthesized at start (`party_sound.py`, through
-`pw-play` at the dial's volume), and the Hue lamp runs through colours, then goes
-back exactly as it was. A press during a show starts it again from the top. It
+`pw-play` at the dial's volume). A press during a show starts it again from the top. It
 works any time, quiet hours too (the screen comes on for it), but not while a
 game is open.
 The buttons bounce (a release
