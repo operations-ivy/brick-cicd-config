@@ -6,7 +6,7 @@
   on for `long_wake_seconds` instead (Board.stay_awake), fired while still
   held (the user, 2026-11-23: 12 hours instead of the 30-minute wake).
 
-Gestures come from lamp.Gestures with no double press, so a release counts
+Gestures come from gestures.Gestures with no double press, so a release counts
 on the next tick. Thread-safe: key events from the input thread, tick() from
 run()'s.
 """
@@ -18,7 +18,7 @@ from collections.abc import Callable
 import structlog
 
 from .board import Board
-from .lamp import LONG, SINGLE, Gestures
+from .gestures import LONG, SINGLE, Gestures
 
 log = structlog.get_logger(__name__)
 

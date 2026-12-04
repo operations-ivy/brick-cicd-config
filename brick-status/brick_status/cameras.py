@@ -1,4 +1,4 @@
-"""The Ring cameras' batteries, for the board's LAMP · SPEAKER · RING tile.
+"""The Ring cameras' batteries, for the board's SPEAKER · RING tile.
 
 Which cameras, and their names on the board, are board.yaml's `cameras`, each
 with its battery sensor in Home Assistant (the Ring integration).
@@ -8,8 +8,8 @@ home-assistant.batteries topic (home-assistant: ha/kafka.yaml), keyed by
 entity_id. KafkaBatteries reads that topic from the start and keeps the
 newest reading of each sensor, so a change shows on the board at once. A
 camera Kafka hasn't given a reading for, or every camera while Kafka can't be
-reached, is read from Home Assistant's API instead (as the Board user, like
-the lamp), every minute.
+reached, is read from Home Assistant's API instead (as the Board user),
+every minute.
 """
 
 import json
@@ -20,7 +20,7 @@ from typing import Any
 import structlog
 
 from . import checks
-from .lamp import HomeAssistant
+from .home_assistant import HomeAssistant
 
 try:  # python3-confluent-kafka (install.sh); without it, only Home Assistant
     from confluent_kafka import OFFSET_BEGINNING, Consumer, KafkaException, TopicPartition
