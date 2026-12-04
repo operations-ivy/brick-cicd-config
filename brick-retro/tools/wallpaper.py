@@ -27,6 +27,7 @@ import math
 import struct
 import zlib
 from pathlib import Path
+from typing import NamedTuple
 
 OUT = Path(__file__).resolve().parents[2] / "brick9000/retroarch/wallpaper.png"
 CONSOLE_DIR = OUT.parent / "wallpapers"  # retroarch.cfg's dynamic_wallpapers_directory
@@ -48,28 +49,34 @@ HEADER, FOOTER = 66, 792  # the header band's bottom, the footer band's top
 LABEL_SCALE = 3  # the panel labels' pixel size
 CONSOLE_SCALE = 6  # the console's name in the footer
 
+
+class Console(NamedTuple):
+    name: str  # shown in the footer
+    colour: Color
+
+
 # Each playlist's wallpaper: the name shown and its colour (bright on the
 # void). Keys are the playlist names (brick_retro.games.SYSTEMS' `playlist`,
 # and videos.py's MOVIES and TV); a test checks every one has an entry.
-CONSOLES: dict[str, tuple[str, Color]] = {
-    "Nintendo - Nintendo Entertainment System": ("NES", (0xFF, 0x3B, 0x4E)),
-    "Nintendo - Super Nintendo Entertainment System": ("SUPER NES", (0xB0, 0x7C, 0xFF)),
-    "Nintendo - Game Boy": ("GAME BOY", (0x9B, 0xE5, 0x4A)),
-    "Nintendo - Game Boy Color": ("GAME BOY COLOR", (0xFF, 0xC8, 0x2E)),
-    "Nintendo - Game Boy Advance": ("GAME BOY ADVANCE", (0x7C, 0x8C, 0xFF)),
-    "Sega - Mega Drive - Genesis": ("GENESIS", (0x2E, 0x8B, 0xFF)),
-    "Sega - Master System - Mark III": ("MASTER SYSTEM", (0xFF, 0x6A, 0x3D)),
-    "Sega - Game Gear": ("GAME GEAR", (0x3D, 0xE0, 0xC8)),
-    "NEC - PC Engine - TurboGrafx 16": ("TURBOGRAFX-16", (0xFF, 0x8C, 0x1A)),
-    "Sony - PlayStation": ("PLAYSTATION", (0xD0, 0xD8, 0xF0)),
-    "Sega - Mega-CD - Sega CD": ("SEGA CD", (0x46, 0xC8, 0xFF)),
-    "Sega - 32X": ("SEGA 32X", (0xFF, 0xE1, 0x3D)),
-    "Sony - PlayStation Portable": ("PSP", (0x5E, 0x9E, 0xFF)),
-    "Sega - Dreamcast": ("DREAMCAST", (0xFF, 0x5A, 0x2A)),
-    "SNK - Neo Geo": ("NEO GEO", (0xFF, 0xB3, 0x00)),
-    "DOS": ("DOS", (0x33, 0xFF, 0x66)),
-    "Movies": ("MOVIES", (0xFF, 0x2B, 0xD6)),
-    "TV": ("TV", (0x00, 0xEA, 0xFF)),
+CONSOLES: dict[str, Console] = {
+    "Nintendo - Nintendo Entertainment System": Console("NES", (0xFF, 0x3B, 0x4E)),
+    "Nintendo - Super Nintendo Entertainment System": Console("SUPER NES", (0xB0, 0x7C, 0xFF)),
+    "Nintendo - Game Boy": Console("GAME BOY", (0x9B, 0xE5, 0x4A)),
+    "Nintendo - Game Boy Color": Console("GAME BOY COLOR", (0xFF, 0xC8, 0x2E)),
+    "Nintendo - Game Boy Advance": Console("GAME BOY ADVANCE", (0x7C, 0x8C, 0xFF)),
+    "Sega - Mega Drive - Genesis": Console("GENESIS", (0x2E, 0x8B, 0xFF)),
+    "Sega - Master System - Mark III": Console("MASTER SYSTEM", (0xFF, 0x6A, 0x3D)),
+    "Sega - Game Gear": Console("GAME GEAR", (0x3D, 0xE0, 0xC8)),
+    "NEC - PC Engine - TurboGrafx 16": Console("TURBOGRAFX-16", (0xFF, 0x8C, 0x1A)),
+    "Sony - PlayStation": Console("PLAYSTATION", (0xD0, 0xD8, 0xF0)),
+    "Sega - Mega-CD - Sega CD": Console("SEGA CD", (0x46, 0xC8, 0xFF)),
+    "Sega - 32X": Console("SEGA 32X", (0xFF, 0xE1, 0x3D)),
+    "Sony - PlayStation Portable": Console("PSP", (0x5E, 0x9E, 0xFF)),
+    "Sega - Dreamcast": Console("DREAMCAST", (0xFF, 0x5A, 0x2A)),
+    "SNK - Neo Geo": Console("NEO GEO", (0xFF, 0xB3, 0x00)),
+    "DOS": Console("DOS", (0x33, 0xFF, 0x66)),
+    "Movies": Console("MOVIES", (0xFF, 0x2B, 0xD6)),
+    "TV": Console("TV", (0x00, 0xEA, 0xFF)),
 }
 
 # A 5x7 pixel font: capitals, digits, space and a little punctuation.
@@ -220,12 +227,12 @@ def console_name(c: Canvas, s: str, colour: Color) -> None:
     c.text(s, x, y, scale, colour)
 
 
-def draw(console: tuple[str, Color] | None = None) -> Canvas:
+def draw(console: Console | None = None) -> Canvas:
     """The menu's wallpaper; with a console (CONSOLES' name and colour), its tab's."""
     c = Canvas()
     grid, edge = GRID, EDGE
     if console:
-        grid, edge = mix(GRID, console[1], 0.3), mix(EDGE, console[1], 0.5)
+        grid, edge = mix(GRID, console.colour, 0.3), mix(EDGE, console.colour, 0.5)
 
     # The board's grid on the void.
     for x in range(0, W, GRID_PX):
@@ -262,7 +269,7 @@ def draw(console: tuple[str, Color] | None = None) -> Canvas:
     mx = W - 32 - width(mark, scale)
     wordmark(c, mark, mx, FOOTER + 2 + (band - 7 * scale) // 2, scale)
     if console:
-        console_name(c, *console)
+        console_name(c, console.name, console.colour)
     else:
         gap = 44  # between the chip and the wordmark
         label(c, "ARCADE", mx - gap - width("ARCADE", LABEL_SCALE), FOOTER + 2 + (band - label_height()) // 2,
