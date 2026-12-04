@@ -3055,17 +3055,17 @@ class ShippedTest(unittest.TestCase):
                          syncs=[("cluster-manifests", "Succeeded", self.NOW - 7000),  # the rollout's own
                                 ("brick-games", "Succeeded", self.NOW - 3000),
                                 ("secrets", "Failed", self.NOW - 100)])
-        jobs = [{"name": "deploy-brick1982", "builds": [
+        jobs = [{"name": "deploy-brick-panel", "builds": [
                     {"number": 7, "result": "FAILURE", "timestamp": (self.NOW - 50) * 1000, "displayName": "#7"},
                     {"number": 6, "result": "SUCCESS", "timestamp": (self.NOW - 5000) * 1000, "displayName": "#6"}]},
-                {"name": "deploy-brick-panel", "builds": [
-                    {"number": 2, "result": "SUCCESS", "timestamp": (self.NOW - 6000) * 1000, "displayName": "#2"}]}]
+                {"name": "deploy-brick1982", "builds": [  # retired 2026-12-04 (LCARS): not a device's job now
+                    {"number": 80, "result": "SUCCESS", "timestamp": (self.NOW - 4000) * 1000, "displayName": "#80"}]}]
         own = {"name": "brick9000", "version": "fef05ae", "at": self.NOW - 400, "kind": "device", "state": "ok"}
         got = shipped.shipped(prom, jobs, own, now=self.NOW)
         self.assertEqual([(r["name"], r["version"], r["kind"], r["state"]) for r in got],
                          [("secrets", "sync", "sync", "warn"), ("brick9000", "fef05ae", "device", "ok"),
-                          ("brick-games", "sync", "sync", "ok"), ("brick1982 lcars", "#6", "device", "ok"),
-                          ("brick1982 neon", "#2", "device", "ok")])  # media-samba: the sixth
+                          ("brick-games", "sync", "sync", "ok"), ("brick1982 neon", "#6", "device", "ok"),
+                          ("media-samba", "a3.24", "rollout", "ok")])  # fifth now LCARS is gone
 
     def test_at_most_five_and_a_dead_source_is_left_out(self):
         class Down:

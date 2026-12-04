@@ -1,8 +1,0 @@
-#!/bin/sh
-# Point brick1982's LCARS panel (operations-ivy/rpi_lcars, its deploy/deploy)
-# at BRANCH (empty: master) and deploy it now, instead of at its 2-hourly
-# timer. Its result is in brick1982's journal, not in this build's log. The
-# timer keeps following the branch.
-set -eu
-. "$(dirname "$0")/lib.sh"
-start_deploy "$BRICK1982" "${BRANCH:-}" rpi_lcars master

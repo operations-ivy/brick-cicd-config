@@ -135,7 +135,6 @@ script in git that runs from anywhere, not a Jenkins job.
 | `prune-images` | Keeps the newest two versions of each app image on Docker Hub, the nodes and brick9000 (its Docker, through `jenkins-gate`) (nightly) | `APPLY=false` for a dry run that only lists what would go |
 | `wigle-sync-now` | Runs wigle-sync from its CronJob now | |
 | `deploy-brick9000` | Points brick9000's deploy at a branch and starts it now instead of at its 2-hourly timer, which then keeps following that branch (returns at once; the deploy logs to `journalctl _SYSTEMD_USER_UNIT=brick-deploy.service` on brick9000) | `BRANCH=<branch>` to try a branch; without it, or empty, `main` |
-| `deploy-brick1982` | The same for brick1982's LCARS panel (rpi_lcars; `lcars-deploy.service`) | `BRANCH=<branch>`; without it, `master` |
 | `deploy-brick-panel` | The same for brick1982's neon panel (brick-panel; `brick-panel-deploy.service`). It restarts the panel only if it's the one on the screen | `BRANCH=<branch>`; without it, `main` |
 | `maintenance-window` | Puts a brick in maintenance for 1h/4h/12h/24h/indefinite (a `brick_maintenance_until_seconds` series in the Pushgateway, `bin/maintenance`), or takes it out (`END`). While it's in, the board shows the node and everything on it calm and nothing pages for it; the window ends by itself. The node dropdown lists every brick seen in the last 7 days, online or off (a node being moved is off), and any in maintenance, never brick420 | `NODE`, `DURATION`, `END=true` |
 | `maintenance-refresh` | Every 5 minutes: deletes ended windows and refreshes `maintenance-window`'s node list (`$JENKINS_HOME/choices/maintenance-nodes`, re-running the seed when it changes; seed `// choice NAME=@list` lines) | |
@@ -480,7 +479,7 @@ pressed once) the recent-builds screen is off the buttons; its page code and
   several Deployments together is one row). Argo CD syncs of the last day
   (`argocd_app_sync_total`, as below) add merges that changed no image; a sync
   within 10 minutes of a rollout is that rollout. brick9000's own deploy is its
-  checkout's commit and reflog time, brick1982's the `deploy-brick1982` job's
+  checkout's commit and reflog time, brick1982's the `deploy-brick-panel` job's
   last success. Above them, a band for anything deploying (amber) or failing
   (red) now: the Jenkins work jobs and Argo CD apps that aren't synced and
   healthy. Below, one line: the test jobs as pips, Argo CD's count, and the
@@ -855,7 +854,7 @@ scripts against throwaway git repos (a
 passing commit deploys, a failing one is refused and not retried, branches
 are followed and left, brick9000's lights and proxy step), and Jenkins'
 `start_deploy` with `ssh` and `git ls-remote` faked (no bad branch name reaches
-a host; rpi_lcars' deploy for brick1982 too).
+a host; brick-panel's deploy for brick1982 too).
 
 After a deploy, `scripts/smoke` checks the live result, read-only: every
 `*.brick.nozdormu.cloud` name answers through the proxy, the services on
@@ -1072,8 +1071,10 @@ become a wall display. Since 2026-10-15 its screen shows the **LCARS panel**,
 Home Assistant's thermostat in LCARS, from its own repo:
 [operations-ivy/rpi_lcars](https://github.com/operations-ivy/rpi_lcars),
 which carries its kiosk unit, deploy timer and `install.sh` (`deploy/`).
-The Jenkins job `deploy-brick1982` deploys that panel from a branch of
-rpi_lcars (empty: `master`).
+Its Jenkins job, `deploy-brick1982`, went on 2026-12-04: LCARS hasn't been
+on the screen since the neon panel took it, and the job's name made it easy
+to run instead of `deploy-brick-panel`. LCARS' own deploy timer still runs
+while `panel-select lcars` has it on the screen.
 
 Its successor is the **neon panel**,
 [operations-ivy/brick-panel](https://github.com/operations-ivy/brick-panel):
