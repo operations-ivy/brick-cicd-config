@@ -10,8 +10,15 @@ raster, wordmark and panels):
 - the board's vignette, and its raster (a dark line every 3 px) over it all.
 
 XMB draws its title, clock, icons and lists over this, in VT323 and the
-board's text colour (retroarch.cfg). Rerun after changing it; a test checks
-the committed PNG matches:
+board's text colour (retroarch.cfg).
+
+Each console's tab gets its own copy (XMB's dynamic wallpapers: it loads
+`wallpapers/<playlist name>.png` on a playlist's tab and while browsing its
+games, and this one everywhere else): the console's name in the footer, big
+and in its own colour where ARCADE was, and the grid and band edges tinted
+to match, so the console shows at a glance (the user, 2026-12-04).
+
+Rerun after changing it; tests check the committed PNGs match:
 
     python3 brick-retro/tools/wallpaper.py
 """
@@ -22,6 +29,7 @@ import zlib
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parents[2] / "brick9000/retroarch/wallpaper.png"
+CONSOLE_DIR = OUT.parent / "wallpapers"  # retroarch.cfg's dynamic_wallpapers_directory
 W, H = 1152, 864  # brick9000's screen
 
 Color = tuple[int, int, int]
@@ -38,19 +46,72 @@ MAGENTA = (0xFF, 0x2B, 0xD6)
 GRID_PX = 64  # the board's 2.2em grid at its font size on this screen
 HEADER, FOOTER = 66, 792  # the header band's bottom, the footer band's top
 LABEL_SCALE = 3  # the panel labels' pixel size
+CONSOLE_SCALE = 6  # the console's name in the footer
 
-# A 5x7 pixel font, only the letters the wallpaper needs.
+# Each playlist's wallpaper: the name shown and its colour (bright on the
+# void). Keys are the playlist names (brick_retro.games.SYSTEMS' `playlist`,
+# and videos.py's MOVIES and TV); a test checks every one has an entry.
+CONSOLES: dict[str, tuple[str, Color]] = {
+    "Nintendo - Nintendo Entertainment System": ("NES", (0xFF, 0x3B, 0x4E)),
+    "Nintendo - Super Nintendo Entertainment System": ("SUPER NES", (0xB0, 0x7C, 0xFF)),
+    "Nintendo - Game Boy": ("GAME BOY", (0x9B, 0xE5, 0x4A)),
+    "Nintendo - Game Boy Color": ("GAME BOY COLOR", (0xFF, 0xC8, 0x2E)),
+    "Nintendo - Game Boy Advance": ("GAME BOY ADVANCE", (0x7C, 0x8C, 0xFF)),
+    "Sega - Mega Drive - Genesis": ("GENESIS", (0x2E, 0x8B, 0xFF)),
+    "Sega - Master System - Mark III": ("MASTER SYSTEM", (0xFF, 0x6A, 0x3D)),
+    "Sega - Game Gear": ("GAME GEAR", (0x3D, 0xE0, 0xC8)),
+    "NEC - PC Engine - TurboGrafx 16": ("TURBOGRAFX-16", (0xFF, 0x8C, 0x1A)),
+    "Sony - PlayStation": ("PLAYSTATION", (0xD0, 0xD8, 0xF0)),
+    "Sega - Mega-CD - Sega CD": ("SEGA CD", (0x46, 0xC8, 0xFF)),
+    "Sega - 32X": ("SEGA 32X", (0xFF, 0xE1, 0x3D)),
+    "Sony - PlayStation Portable": ("PSP", (0x5E, 0x9E, 0xFF)),
+    "Sega - Dreamcast": ("DREAMCAST", (0xFF, 0x5A, 0x2A)),
+    "SNK - Neo Geo": ("NEO GEO", (0xFF, 0xB3, 0x00)),
+    "DOS": ("DOS", (0x33, 0xFF, 0x66)),
+    "Movies": ("MOVIES", (0xFF, 0x2B, 0xD6)),
+    "TV": ("TV", (0x00, 0xEA, 0xFF)),
+}
+
+# A 5x7 pixel font: capitals, digits, space and a little punctuation.
 GLYPHS = {
     "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
     "B": ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
     "C": ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
     "D": ["11100", "10010", "10001", "10001", "10001", "10010", "11100"],
     "E": ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+    "F": ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
+    "G": ["01110", "10001", "10000", "10111", "10001", "10001", "01111"],
+    "H": ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
     "I": ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
+    "J": ["00111", "00010", "00010", "00010", "00010", "10010", "01100"],
     "K": ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
+    "L": ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+    "M": ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
     "N": ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+    "O": ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+    "P": ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+    "Q": ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
     "R": ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+    "S": ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
     "T": ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+    "U": ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
+    "V": ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
+    "W": ["10001", "10001", "10001", "10101", "10101", "10101", "01010"],
+    "X": ["10001", "10001", "01010", "00100", "01010", "10001", "10001"],
+    "Y": ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
+    "Z": ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
+    "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
+    "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+    "2": ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],
+    "3": ["11111", "00010", "00100", "00010", "00001", "10001", "01110"],
+    "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+    "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
+    "6": ["00110", "01000", "10000", "11110", "10001", "10001", "01110"],
+    "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+    "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
+    "9": ["01110", "10001", "10001", "01111", "00001", "00010", "01100"],
+    " ": ["00000"] * 7,
+    "-": ["00000", "00000", "00000", "11111", "00000", "00000", "00000"],
     "/": ["00001", "00010", "00010", "00100", "01000", "01000", "10000"],
 }
 
@@ -150,20 +211,33 @@ def label(c: Canvas, s: str, x: int, y: int, colour: Color, scale: int = LABEL_S
     c.text(s, x + pad, y + pad, scale, VOID)
 
 
-def draw() -> Canvas:
+def console_name(c: Canvas, s: str, colour: Color) -> None:
+    """A console's name, left in the footer: its colour, with the wordmark's glow."""
+    scale = CONSOLE_SCALE
+    x = 32
+    y = FOOTER + 2 + (H - FOOTER - 2 - 7 * scale) // 2
+    c.glow(x, y, x + width(s, scale), y + 7 * scale, colour, 3 * scale, 0.3)
+    c.text(s, x, y, scale, colour)
+
+
+def draw(console: tuple[str, Color] | None = None) -> Canvas:
+    """The menu's wallpaper; with a console (CONSOLES' name and colour), its tab's."""
     c = Canvas()
+    grid, edge = GRID, EDGE
+    if console:
+        grid, edge = mix(GRID, console[1], 0.3), mix(EDGE, console[1], 0.5)
 
     # The board's grid on the void.
     for x in range(0, W, GRID_PX):
-        c.rect(x, 0, x + 1, H, GRID)
+        c.rect(x, 0, x + 1, H, grid)
     for y in range(0, H, GRID_PX):
-        c.rect(0, y, W, y + 1, GRID)
+        c.rect(0, y, W, y + 1, grid)
 
     # Header and footer bands, as on the board: near-opaque void over the grid,
     # a 2 px edge between them and the rest.
     c.blend(0, 0, W, HEADER, VOID, 0.85)
-    c.rect(0, HEADER, W, HEADER + 2, EDGE)
-    c.rect(0, FOOTER, W, FOOTER + 2, EDGE)
+    c.rect(0, HEADER, W, HEADER + 2, edge)
+    c.rect(0, FOOTER, W, FOOTER + 2, edge)
     c.blend(0, FOOTER + 2, W, H, VOID, 0.85)
 
     # The CRT panel on the right, where XMB puts a game's box art: the board's
@@ -180,14 +254,19 @@ def draw() -> Canvas:
     # The vignette, under the wordmark so it stays bright.
     c.vignette()
 
-    # The wordmark in the footer, right-aligned, with ARCADE in a magenta chip.
+    # The wordmark in the footer, right-aligned, with ARCADE in a magenta chip
+    # (or, on a console's tab, the console's name at the left).
     scale = 5
     mark = "BRICK//NET"
     band = H - FOOTER - 2
     mx = W - 32 - width(mark, scale)
     wordmark(c, mark, mx, FOOTER + 2 + (band - 7 * scale) // 2, scale)
-    gap = 44  # between the chip and the wordmark
-    label(c, "ARCADE", mx - gap - width("ARCADE", LABEL_SCALE), FOOTER + 2 + (band - label_height()) // 2, MAGENTA)
+    if console:
+        console_name(c, *console)
+    else:
+        gap = 44  # between the chip and the wordmark
+        label(c, "ARCADE", mx - gap - width("ARCADE", LABEL_SCALE), FOOTER + 2 + (band - label_height()) // 2,
+              MAGENTA)
 
     # The raster over everything.
     c.raster()
@@ -203,10 +282,19 @@ def png(rows) -> bytes:
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
-def image() -> bytes:
-    return png(draw().px)
+def image(playlist: str | None = None) -> bytes:
+    """The menu's wallpaper, or a playlist's (a CONSOLES key)."""
+    return png(draw(CONSOLES[playlist] if playlist else None).px)
+
+
+def console_path(playlist: str) -> Path:
+    return CONSOLE_DIR / f"{playlist}.png"
 
 
 if __name__ == "__main__":
     OUT.write_bytes(image())
     print(f"wrote {OUT}")
+    CONSOLE_DIR.mkdir(exist_ok=True)
+    for playlist in CONSOLES:
+        console_path(playlist).write_bytes(image(playlist))
+    print(f"wrote {len(CONSOLES)} console wallpapers in {CONSOLE_DIR}")
