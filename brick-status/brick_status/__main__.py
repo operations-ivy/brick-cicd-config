@@ -211,7 +211,7 @@ def main() -> None:
         plasma.party()
         sound.play()
         log.info("party started", fresh=fresh)
-        if fresh:
+        if fresh and lamp_config.enabled:
             threading.Thread(target=lamp_party.run, daemon=True).start()
 
     lamp_button = lamp.LampButton(
@@ -233,7 +233,7 @@ def main() -> None:
         if code == KEY_LAMP:
             # Not while a game is open (COIN is a game's button then). It
             # doesn't wake the board: the lamp is for the room, not the screen.
-            if not os.path.exists(settings.retro_flag):
+            if lamp_config.enabled and not os.path.exists(settings.retro_flag):
                 lamp_button.press()
             return
         if code == KEY_PARTY:
@@ -279,10 +279,12 @@ def main() -> None:
                      daemon=True).start()
     threading.Thread(target=lamp_button.run, daemon=True).start()
     threading.Thread(target=side_button.run, daemon=True).start()
-    threading.Thread(target=lamp_watch.run, daemon=True).start()
+    if lamp_config.enabled:
+        threading.Thread(target=lamp_watch.run, daemon=True).start()
     threading.Thread(target=camera_watch.run, daemon=True).start()
     view = bus_view.start(settings, settings.board_file)
-    threading.Thread(target=web.serve, args=(settings, board, status, lamp_watch, show, camera_watch, view),
+    threading.Thread(target=web.serve, args=(settings, board, status, lamp_watch if lamp_config.enabled else None,
+                                             show, camera_watch, view),
                      daemon=True).start()
     log.info("brick-status up", prometheus=settings.prometheus_url,
              board=f"http://{settings.http_host}:{settings.http_port}")

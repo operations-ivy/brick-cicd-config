@@ -3,7 +3,11 @@
 # holding it sets the night light. Each scene and the night light are
 # Home Assistant's light.turn_on data; the button lights answer in
 # brick-plasma/displays/board.yaml (lamp-scene-N matches the Nth scene).
-entity: light.lamp
+# Empty: no lamp. Cleared 2026-12-04 (the user): the office lamp is brick1982's
+# now, over its own Bluetooth (brick-panel's lamp.py), so Home Assistant no
+# longer has it. COIN does nothing, 1UP's party leaves the lamp out, and the
+# board's LAMP tile reads OFFLINE. Put light.<entity> back to bring them back.
+entity: ""
 double_press_seconds: 0.4
 long_press_seconds: 0.8
 

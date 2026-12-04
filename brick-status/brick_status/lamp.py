@@ -102,12 +102,18 @@ class LampConfig:
     scenes: list[dict] = field(default_factory=lambda: [{"name": "bright", "brightness_pct": 100}])
     night: dict = field(default_factory=lambda: {"brightness_pct": 5, "color_temp_kelvin": 2000})
 
+    @property
+    def enabled(self) -> bool:
+        """An empty entity means no lamp: the button does nothing and the
+        party leaves the lamp out."""
+        return bool(self.entity)
+
     @classmethod
     def load(cls, path: str | Path) -> Self:
         data = yaml.safe_load(Path(path).read_text()) or {}
         defaults = cls()
         return cls(
-            entity=data.get("entity", defaults.entity),
+            entity=str(data.get("entity", defaults.entity) or ""),
             double_seconds=float(data.get("double_press_seconds", defaults.double_seconds)),
             long_seconds=float(data.get("long_press_seconds", defaults.long_seconds)),
             scenes=[dict(s) for s in data.get("scenes") or defaults.scenes],
