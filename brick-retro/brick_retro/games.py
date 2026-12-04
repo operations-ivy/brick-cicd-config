@@ -35,6 +35,8 @@ class System:
     arcade_dat: str = ""  # arcade zips: the core's game list (see arcade_games)
     needs: str = ""  # a BIOS file in the system directory without which no game starts
     drop: str = ""  # a regex taken out of each file name for its label
+    off: bool = False  # left out of the menu altogether (its playlist removed)
+    hide: tuple[str, ...] = ()  # labels left out of the menu: games the Pi 4 can't run at full speed
 
 
 SYSTEMS = (
@@ -71,9 +73,16 @@ SYSTEMS = (
     # in the PlayStation list instead (link_eboots).
     # Scene names ("Crisis_Core_Final_Fantasy_VII_USA_READNFO_PSP-Googlecus")
     # lose everything from the region on.
+    # Metal Gear Acid 2 ran at 65% with 72 audio dropouts (homelab-context's
+    # brick9000-benchmark.md): hidden (the user, 2026-12-04).
     System("psp", "Sony - PlayStation Portable", PPSSPP, "PPSSPP", (".iso", ".cso"),
-           drop=r"[_.](?:USA|EUR|JPN|JAP|ASIA)(?:[_.].*)?$"),
-    System("Dreamcast", "Sega - Dreamcast", FLYCAST, "Flycast", (".chd", ".cue", ".gdi"), discs=True),
+           drop=r"[_.](?:USA|EUR|JPN|JAP|ASIA)(?:[_.].*)?$", hide=("Metal Gear Acid 2",)),
+    # Off (the user, 2026-12-04): the Pi 4 runs most Dreamcast games at 50-95%
+    # (5 of 62 at full speed, and Sonic Adventure 2, one of them, was choppy in
+    # real play). It comes back streamed from bricktop (brick-k8s-config#155).
+    # sync-roms still copies the discs.
+    System("Dreamcast", "Sega - Dreamcast", FLYCAST, "Flycast", (".chd", ".cue", ".gdi"), discs=True,
+           off=True),
     # FinalBurn Neo checks the BIOS's checksums, and brick2000's old
     # neogeo.zip (MAME 0.78's) fails them: no list until a current one is there.
     System("neogeo", "SNK - Neo Geo", FBNEO, "FinalBurn Neo", (".zip",), arcade_dat=FBNEO_NEOGEO_DAT,
@@ -379,7 +388,10 @@ def games(system: System, rom_dir: Path, m3u_dir: Path) -> list[tuple[Path, str]
 
 def playlist(system: System, rom_dir: Path, core_dir: Path, m3u_dir: Path, system_dir: Path) -> dict:
     core = str(core_dir / system.core)
-    found = [] if system.needs and not (system_dir / system.needs).is_file() else games(system, rom_dir, m3u_dir)
+    if system.off or (system.needs and not (system_dir / system.needs).is_file()):
+        found = []
+    else:
+        found = [(p, label) for p, label in games(system, rom_dir, m3u_dir) if label not in system.hide]
     return {
         "version": "1.5",
         "default_core_path": core,
@@ -397,8 +409,8 @@ def playlist(system: System, rom_dir: Path, core_dir: Path, m3u_dir: Path, syste
 def write_playlists(rom_dir: Path, playlist_dir: Path, core_dir: Path, m3u_dir: Path,
                     system_dir: Path) -> dict[str, int]:
     """Rewrite each system's playlist; returns how many games each has. A
-    system with no games (or without the BIOS it needs) gets no playlist, so
-    it isn't an empty or broken entry in RetroArch's list."""
+    system with no games (or without the BIOS it needs, or turned off) gets no
+    playlist, so it isn't an empty or broken entry in RetroArch's list."""
     playlist_dir.mkdir(parents=True, exist_ok=True)
     counts = {}
     for system in SYSTEMS:
