@@ -17,6 +17,7 @@ shows how that's going.
 | `brick9000` (Docker) | Caddy on ports 80 and 443: every app at `https://<name>.brick.nozdormu.cloud` | The front door for the whole homelab; the board stays reachable when the cluster is down |
 | `brick9000` (systemd timer) | `brick-mirror`: offline copies of the brick repos | Material for rebuilding the cluster, kept outside it |
 | cluster (`jenkins` namespace, on brick2000) | Jenkins: maintenance jobs, later builds and tests in agent pods | Nothing it does needs to work while the cluster is down; keeps compiling off brick9000 |
+| `brickronomicon` (the control plane, systemd timer) | `control-plane-backup/`: the nightly encrypted backup of k3s' config, copied to bricktop | Has to work when the cluster doesn't, and the SD card is what it guards against |
 | `brick2000`, `brick666`, `brick420` (hosts, k3s nodes in Pironman cases) | `pironman/`: the case LEDs in the theme's accents, in step on all three; pironman5 kept quiet | Case hardware, driven from the host like bricktop's hub |
 | `bricktop` (host, a k3s worker) | `bricktop-hub`: the NZXT hub's fan curve, the HUE 2 strip's colour by the board's state, hub metrics | Cooling has to work when the cluster doesn't (boot, k3s down) |
 | `brick1982` (host) | 7" touchscreen: the neon panel (operations-ivy/brick-panel) or LCARS (operations-ivy/rpi_lcars); host tooling from here | Needs the screen; left the cluster 2026-10-14 to become a wall display |
@@ -1156,6 +1157,70 @@ ssh zaphod@192.168.1.165 'sh /tmp/bricktop-install/install.sh; rm -rf /tmp/brick
 - liquidctl and the service share one USB device: stop `bricktop-hub`
   before running `liquidctl` by hand. The motherboard's ASUS Aura
   controller (`0b05:18a3`) isn't liquidctl's, and is left alone.
+
+## The control plane's backup
+
+`control-plane-backup/` (#29): every night at 03:40 (up to 10 minutes later;
+a night missed while it was off runs at the next boot), the control plane
+backs up its config. Config only, never PVC data:
+
+- k3s' SQLite datastore, through SQLite's online backup (consistent while
+  k3s writes), integrity-checked before it's kept;
+- the rest of `/var/lib/rancher/k3s/server` (TLS, tokens, manifests),
+  `/etc/rancher/k3s`, the k3s units, `/boot/firmware/config.txt` and
+  `cmdline.txt`, SSH host keys, network profiles, journald settings, fstab;
+- the Sealed Secrets keys, exported through the API as a List
+  (`snapshot/sealed-secrets-keys.json`). They're in the datastore too; when
+  the API is down the backup goes ahead without the export.
+
+The tar is encrypted with [age](https://age-encryption.org) to
+`recipients.txt`. The private key isn't on any host: it's on the laptop at
+`~/.config/brick/cp-backup.age.key` (mode 600), with a copy in KeePass. The newest 7
+stay on the control plane in `/var/backups/brick-cp`; each one is also
+pushed over the cable to bricktop's `/srv/ssd1/backups/k3s-control-plane`,
+which keeps the newest 30 (`brick-cp-backup-prune`, by count, so the last
+ones survive if the backups stop). The control plane's key there may only
+write new files (`rrsync -wo -no-overwrite`): it can't read, list,
+overwrite or delete them. About 21 MB each, 3 s.
+
+Install on the control plane, then give bricktop the key it prints:
+
+```bash
+scp -r control-plane-backup zaphod@brickronomicon:/tmp/cpb
+ssh zaphod@brickronomicon 'sh /tmp/cpb/install.sh; rm -rf /tmp/cpb'
+scp -r control-plane-backup zaphod@bricktop:/tmp/cpb
+ssh zaphod@bricktop 'sh /tmp/cpb/install-target.sh "<the printed key>"; rm -rf /tmp/cpb'
+```
+
+Run one now with `sudo systemctl start brick-cp-backup`. It writes
+`brick_cp_backup_*` metrics for the textfile collector (last success, the
+offsite copy's last success, size, datastore rows, sealing keys, the last
+run's result); brick-k8s-config's `brick-backup` alerts fire when the last
+good one, or its copy on bricktop, is over 36 hours old, or the metrics are
+missing.
+
+**Restore.** The same steps as moving the control plane (homelab-context
+`docs/cluster.md`):
+
+1. On the laptop, decrypt the newest archive from bricktop into a directory
+   only you can read (it holds the cluster CA and every key; delete it after):
+   `age -d -i ~/.config/brick/cp-backup.age.key <archive> | tar -xz -C <dir>`.
+   `MANIFEST.txt` says what's in it.
+2. On the new control plane (Trixie, the same k3s version, k3s stopped): copy
+   `files/var/lib/rancher/k3s/server/` to `/var/lib/rancher/k3s/server/`
+   (mode 700, root), put `snapshot/state.db` at `server/db/state.db` with no
+   `-wal` or `-shm` beside it, and `files/etc/rancher/k3s/config.yaml` in
+   place. Give it the cable address 10.77.0.20 (`files/etc/NetworkManager/`)
+   so the agents' `K3S_URL` still works.
+3. Start k3s, check the nodes come back Ready and the apps Healthy.
+4. Only if the datastore was lost and the cluster was rebuilt empty:
+   `kubectl apply -f snapshot/sealed-secrets-keys.json`, then restart the
+   Sealed Secrets controller, so the sealed manifests decrypt again.
+
+Tested 2026-12-06: an archive from bricktop decrypted on the laptop; its
+datastore passed `PRAGMA integrity_check` and listed all five nodes, and the
+three sealing keys and the full TLS directory were there. The full restore
+in step 2 is what moved the control plane to brickronomicon the same day.
 
 ## Pironman nodes: the case LEDs
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=Back up the k3s control plane's config (brick-cicd-config#29)
+Documentation=https://github.com/operations-ivy/brick-cicd-config/tree/main/control-plane-backup
+After=k3s.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# bricktop over the cable; its key there may only write to the backup dir.
+ExecStart=/usr/bin/python3 /usr/local/lib/brick-cp-backup/brick_cp_backup.py --remote zaphod@10.77.0.23:
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
