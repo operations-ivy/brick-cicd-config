@@ -1,0 +1,7 @@
+[Unit]
+Description=Keep the newest 30 control-plane backups (brick-cicd-config#29)
+
+[Service]
+Type=oneshot
+# By count, never by age: if the backups stop, the last ones stay.
+ExecStart=/bin/sh -c 'ls -1 /srv/ssd1/backups/k3s-control-plane/*.tar.gz.age 2>/dev/null | sort -r | tail -n +31 | xargs -r rm --'
