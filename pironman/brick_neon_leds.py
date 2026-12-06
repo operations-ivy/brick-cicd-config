@@ -3,21 +3,22 @@
 Every frame is a pure function of the wall clock, and the nodes are
 NTP-synced, so brick2000, brick666 and brick420 show the same frame at the
 same moment without talking to each other; bricktop's HUE 2 strip runs the
-same show through bricktop-hub (`frame(t, count)` for its 10 LEDs). pironman5 keeps the fans and the
-OLED; its own LED driver is idled (`idle_pironman5`: rgb_led_count 0, so it
-sends no pixels; with rgb_enable false alone it still blanks them every second).
+same show through bricktop-hub (`frame(t, count)` for its 10 LEDs).
+pironman5 keeps the fans and the OLED; its own LED driver is idled
+(`idle_pironman5`: rgb_led_count 0, so it sends no pixels; with rgb_enable
+false alone it still blanks them every second).
 
     python3 brick_neon_leds.py                          # run (the systemd unit does this)
     python3 brick_neon_leds.py --off                    # blank the LEDs and exit
     python3 brick_neon_leds.py --idle-pironman5 CONFIG  # install.sh: idle pironman5's LEDs
 
 The show, on a 32 s cycle:
-- the four accents (blue, cyan, violet, pink; homelab-context docs/theme.md,
+- the theme's four accents (blue, cyan, violet, pink; homelab-context docs/theme.md,
   at LED saturation) flow round the case, one lap per 4 s
 - a synthwave pulse, two beats every 2 s
 - once a cycle, a half-second glitch: LEDs stutter to white, pink or off,
   from a random seeded by the clock, so the nodes glitch together
-- at the top of each minute, a cyan sweep across all four
+- at the top of each minute, a cyan sweep across all the LEDs
 """
 
 from __future__ import annotations
@@ -79,7 +80,9 @@ def glitch_start(cycle: int) -> float:
 
 def frame(t: float, count: int = COUNT) -> list[Color]:
     """`count` LEDs' colors at wall-clock time t (0-255 floats, before gamma).
-    The timing is the same for any count, so a longer strip stays in step."""
+
+    The timing is the same for any count, so a longer strip stays in step.
+    """
     level = pulse(t)
     leds = [tuple(c * level for c in gradient(t / LAP_S + i / count)) for i in range(count)]
 
@@ -96,8 +99,8 @@ def frame(t: float, count: int = COUNT) -> list[Color]:
     return leds
 
 
-def to_pixel(color: Color, brightness: float = BRIGHTNESS) -> tuple[int, int, int]:
-    return tuple(round(255 * ((c / 255) ** GAMMA) * brightness) for c in color)
+def to_pixel(color: Color) -> tuple[int, int, int]:
+    return tuple(round(255 * ((c / 255) ** GAMMA) * BRIGHTNESS) for c in color)
 
 
 def idle_pironman5(path: Path) -> bool:

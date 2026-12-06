@@ -60,9 +60,8 @@ HWMON = Path("/sys/class/hwmon")
 # brick-status' overall state (board_metrics.py: 0 ok, 1 active, 2 unknown,
 # 3 warn, 4 fail) as the strip's mode and colour, in the board's neon.
 STATES = {0: "ok", 1: "active", 2: "unknown", 3: "warn", 4: "fail"}
+# ok and active (SHOW) are the neon show; the rest keep a colour of their own.
 LIGHTS = {
-    "ok": ("super-fixed", None),  # the neon show (SHOW)
-    "active": ("super-fixed", None),  # the neon show (SHOW); a build or deploy running
     "unknown": ("fixed", (40, 40, 50)),  # dim white: no answer from Prometheus
     "warn": ("fixed", (200, 90, 0)),  # amber
     "fail": ("pulse", (255, 0, 20)),  # red, pulsing
@@ -185,7 +184,7 @@ def metrics_text(reading: Reading, temp: float | None, target: int | None, light
         gauge("cpu_temp_celsius", "The CPU package temperature the curve follows.", [("", temp)])
     if target is not None:
         gauge("target_duty_percent", "The duty the curve last sent.", [("", target)])
-    gauge("light_state", "1 for the state the strip shows.", ((f'{{state="{s}"}}', int(s == light)) for s in LIGHTS))
+    gauge("light_state", "1 for the state the strip shows.", ((f'{{state="{s}"}}', int(s == light)) for s in STATES.values()))
     gauge("last_update_timestamp_seconds", "When this file was written.", [("", now)])
     return "\n".join(lines) + "\n"
 
@@ -225,12 +224,12 @@ class Hub:
         self.duty = duty
 
     def set_light(self, state: str) -> None:
+        if state != self.light:
+            log.info("strip shows %s", state)
         with self.lock:
-            if state not in SHOW:  # the show thread draws the others
+            if state not in SHOW:  # the show thread draws ok and active
                 mode, colour = LIGHTS[state]
                 self.device.set_color(LED, mode, [colour], speed="slower")
-            if state != self.light:
-                log.info("strip shows %s", state)
             self.light, self.light_set_at = state, self.clock()
 
     def draw(self) -> None:
@@ -249,6 +248,7 @@ class Hub:
             except Exception:  # the loop notices a hub that's gone; keep the show from spinning
                 log.exception("strip frame failed")
                 stop.wait(5.0)
+                continue
             stop.wait(step - self.wall() % step)
 
     def step(self) -> None:
@@ -303,13 +303,15 @@ def main() -> int:
             log.info("hub: %s %s", line[0], line[1])
         hub = Hub(dev)
         stop_show = threading.Event()
-        threading.Thread(target=hub.show, args=(stop_show,), name="show", daemon=True).start()
+        show = threading.Thread(target=hub.show, args=(stop_show,), name="show", daemon=True)
+        show.start()
         try:
             while True:
                 hub.step()
                 time.sleep(POLL)
         finally:
             stop_show.set()
+            show.join(timeout=1.0)
             # Whatever stops the loop, leave the fans cooling.
             try:
                 hub.set_fans(FAILSAFE)
