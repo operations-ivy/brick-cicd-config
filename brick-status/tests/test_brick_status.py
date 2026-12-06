@@ -605,6 +605,13 @@ class ChecksTest(unittest.TestCase):
             self.assertTrue(host.internet_up([dead, live], timeout=1))
             self.assertFalse(host.internet_up([dead], timeout=1))
 
+    def test_local_vitals_have_the_nodes_page_load_and_uptime(self):
+        with mock.patch("os.getloadavg", return_value=(2.0, 1.0, 0.5)), \
+                mock.patch("os.cpu_count", return_value=4):
+            vitals = host.LocalVitals("brick9000").read()
+        self.assertEqual(vitals["load"], 50.0)
+        self.assertGreater(vitals["uptime"], 0)
+
     def test_vitals_join_names_and_sort_by_number(self):
         prom = FakeProm({
             "node_uname_info": [({"instance": "a:1", "nodename": "brick2000"}, 1),
