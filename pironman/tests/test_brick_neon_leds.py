@@ -1,9 +1,11 @@
 """pironman/brick_neon_leds.py: the frames and the pironman5 config (stdlib unittest; no LEDs needed)."""
 
 import colorsys
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
 import brick_neon_leds as leds
@@ -18,7 +20,7 @@ def hue(rgb) -> float:
 
 
 def hex_rgb(text: str) -> tuple[int, int, int]:
-    return tuple(int(text[i:i + 2], 16) for i in (1, 3, 5))
+    return tuple(bytes.fromhex(text.lstrip("#")))
 
 
 def minute(t: float) -> float:
@@ -41,8 +43,9 @@ class Palette(unittest.TestCase):
 class Frames(unittest.TestCase):
     def test_a_frame_depends_only_on_the_time(self):
         # What keeps the nodes in step: no state, no per-node seed.
-        for dt in (0.0, 1.234, 17.5, 59.9):
-            self.assertEqual(leds.frame(T0 + dt), leds.frame(T0 + dt))
+        times = [T0 + dt for dt in (0.0, 1.234, 17.5, 59.9)]
+        first = [leds.frame(t) for t in times]
+        self.assertEqual([leds.frame(t) for t in reversed(times)][::-1], first)
 
     def test_pulse_stays_between_its_floor_and_full(self):
         levels = [leds.pulse(T0 + i / 100) for i in range(400)]
@@ -75,7 +78,7 @@ class Frames(unittest.TestCase):
 
 class Pironman5Config(unittest.TestCase):
     def write(self, system: dict) -> Path:
-        path = Path(tempfile.mkdtemp()) / "config.json"
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "config.json"
         path.write_text(json.dumps({"system": system, "other": {"keep": 1}}))
         return path
 
@@ -95,7 +98,10 @@ class Pironman5Config(unittest.TestCase):
 
 class Cli(unittest.TestCase):
     def test_unknown_arguments_are_exit_2(self):
-        self.assertEqual(leds.main(["--bogus"]), 2)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(leds.main(["--bogus"]), 2)
+        self.assertIn("--off", err.getvalue())
 
 
 if __name__ == "__main__":

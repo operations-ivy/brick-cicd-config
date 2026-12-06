@@ -46,6 +46,7 @@ LAP_S = 4.0
 CYCLE_S = 32.0
 GLITCH_S = 0.5
 SWEEP_S = 0.8
+USAGE = "usage: brick_neon_leds.py [--off | --idle-pironman5 CONFIG]"
 
 Color = tuple[float, float, float]  # brick2000 runs pironman5 on Python 3.11
 
@@ -110,6 +111,8 @@ def idle_pironman5(path: Path) -> bool:
 
 
 def run(off: bool) -> int:
+    # Imported here, not at the top: the tests and --idle-pironman5 run
+    # without the LED libraries (only pironman5's venv has them).
     import board
     import neopixel_spi as neopixel
 
@@ -143,7 +146,7 @@ def main(argv: list[str]) -> int:
         case []:
             return run(off=False)
         case _:
-            print(__doc__.split("\n\n")[1], file=sys.stderr)
+            print(USAGE, file=sys.stderr)
             return 2
 
 
