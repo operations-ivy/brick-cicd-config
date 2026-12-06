@@ -33,7 +33,7 @@ def internet_up(probes=INTERNET_PROBES, timeout: float = 2.0) -> bool:
 
 
 class LocalVitals:
-    """brick9000's own CPU %, memory %, CPU temperature and root disk %.
+    """brick9000's own CPU %, memory %, CPU temperature, root disk %, load and uptime.
 
     Read straight from /proc and /sys, not from Prometheus, so the board shows
     them when the cluster is down. CPU % is measured between calls.
@@ -73,4 +73,10 @@ class LocalVitals:
 
         st = os.statvfs("/")
         vitals["disk"] = round(100 * (1 - st.f_bavail / st.f_blocks), 1)
+
+        # For the nodes' page, as checks.VITALS_QUERIES gives the cluster's:
+        # the 1-minute load as % of the cores, and seconds since boot.
+        vitals["load"] = round(100 * os.getloadavg()[0] / (os.cpu_count() or 1), 1)
+        with open("/proc/uptime") as f:
+            vitals["uptime"] = round(float(f.read().split()[0]), 1)
         return vitals
