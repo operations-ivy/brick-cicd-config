@@ -30,7 +30,7 @@ PROMETHEUS = os.environ.get("PROMETHEUS_URL", "http://kube-prometheus-stack-prom
 PUSHGATEWAY = os.environ.get("PUSHGATEWAY_URL", "http://pushgateway-prometheus-pushgateway.monitoring.svc.cluster.local:9091")
 METRIC = "brick_maintenance_until_seconds"
 SEEN = "7d"  # a brick monitoring saw this recently is listed, online or not (one being moved is off)
-NEVER_LISTED = {"brick420"}  # the control plane: not a maintenance-window node (the user)
+NEVER_LISTED = {"brickronomicon"}  # the control plane: not a maintenance-window node (the user)
 # Hosts outside the cluster that Prometheus scrapes with a static "<host>-node"
 # job (kube-prometheus-stack values): brick9000, brick1982, lidlesseye. They
 # can have a window even when their name isn't a brick's (lidlesseye, 2026-11-29).
@@ -56,7 +56,7 @@ def choices(nodes: list[str], hosts: list[str], in_maintenance: list[str], watch
     """The node dropdown: every brick seen in the last SEEN, online or off (the user,
     2026-11-05: a node being moved is off and still needs a window), every host
     with its own scrape job (`watched`, whatever its name), plus any in
-    maintenance, never brick420. Bricks first in number order, then the others."""
+    maintenance, never the control plane. Bricks first in number order, then the others."""
     bricks = {n for n in set(nodes) | set(hosts) if n.startswith("brick")}
     others = {w.partition(":")[0] for w in watched} | set(in_maintenance)
     names = {n for n in bricks | others if HOSTNAME.match(n)} - NEVER_LISTED
@@ -109,7 +109,7 @@ def window() -> None:
     node, duration = os.environ.get("NODE", "").strip(), os.environ.get("DURATION", "").strip()
     end = os.environ.get("END", "false") == "true"
     if not HOSTNAME.match(node) or node in NEVER_LISTED:
-        raise SystemExit(f"maintenance: NODE must be a host name other than brick420, not {node!r}")
+        raise SystemExit(f"maintenance: NODE must be a host name other than the control plane, not {node!r}")
     if end:
         delete(node)
         print(f"{node}: out of maintenance; alerts and caution colours are back")

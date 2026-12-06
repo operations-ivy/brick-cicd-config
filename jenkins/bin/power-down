@@ -3,7 +3,7 @@
 (brick-cicd-config#100). The power-down job runs this with its parameters
 in the environment:
 
-    NODE      brick666, brick9000 or brick1982 (brick2000 and brick420 are refused)
+    NODE      brick420, brick666, brick9000 or brick1982 (brick2000 and brickronomicon are refused)
     ACTION    down: checks, maintenance window, stop, drain, shut down
               up:   wait for it, uncordon, end the window, smoke
     DURATION  the maintenance window's length (as the maintenance-window job)
@@ -53,6 +53,8 @@ class Host:
 
 
 HOSTS = {
+    # A worker since 2026-12-06 (the control plane before): nothing pinned to it.
+    "brick420": Host(k3s=True),
     # The overwatch scanner needs brick666's Bluetooth.
     "brick666": Host(k3s=True, pinned=("overwatch/overwatch-scanner",)),
     # A game would lose everything since its last in-game save (gotchas.md).
@@ -74,8 +76,8 @@ it runs on. By hand, from the laptop (docs/status.md, 2026-10-17 and 10-24):
 Back: plug /extra's USB drive in first, power on, kubectl uncordon brick2000,
 scripts/validate --cluster (brick-k8s-config). Start a maintenance window for
 it with the maintenance-window job first, so the board stays calm.""",
-    "brick420": """\
-brick420 is the only control plane: powering it down takes the cluster's API
+    "brickronomicon": """\
+brickronomicon is the only control plane: powering it down takes the cluster's API
 with it. Power it down by hand, last, and bring it back first
 (docs/status.md, 2026-10-24).""",
 }
