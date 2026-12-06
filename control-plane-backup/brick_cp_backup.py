@@ -24,6 +24,7 @@ import argparse
 import io
 import json
 import os
+import shlex
 import socket
 import sqlite3
 import subprocess
@@ -32,6 +33,7 @@ import tarfile
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import closing
 from pathlib import Path
 
 SERVER_DIR = Path("/var/lib/rancher/k3s/server")
@@ -58,9 +60,7 @@ METRIC_PREFIX = "brick_cp_backup"
 
 def snapshot_db(db: Path, out: Path) -> int:
     """Copy a live SQLite database consistently and check the copy; return kine's row count."""
-    src = sqlite3.connect(db, timeout=30)
-    dst = sqlite3.connect(out)
-    try:
+    with closing(sqlite3.connect(db, timeout=30)) as src, closing(sqlite3.connect(out)) as dst:
         with dst:
             src.backup(dst)
         dst.execute("PRAGMA journal_mode=DELETE")
@@ -68,9 +68,6 @@ def snapshot_db(db: Path, out: Path) -> int:
         if result != "ok":
             raise RuntimeError(f"the datastore copy fails its integrity check: {result}")
         (rows,) = dst.execute("SELECT count(*) FROM kine").fetchone()
-    finally:
-        src.close()
-        dst.close()
     return rows
 
 
@@ -132,8 +129,7 @@ def write_archive(out: Path, encrypt: Sequence[str], paths: Iterable[Path], root
     server = root / SERVER_DIR.relative_to("/")
     keep = skip_server_files(SERVER_DIR)
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as sink:
-        proc = subprocess.Popen(encrypt, stdin=subprocess.PIPE, stdout=sink)
+    with os.fdopen(fd, "wb") as sink, subprocess.Popen(encrypt, stdin=subprocess.PIPE, stdout=sink) as proc:
         try:
             with tarfile.open(fileobj=proc.stdin, mode="w|gz") as tar:
                 data = manifest.encode()
@@ -144,11 +140,11 @@ def write_archive(out: Path, encrypt: Sequence[str], paths: Iterable[Path], root
                     arc = "files/" + p.relative_to(root).as_posix()
                     tar.add(p, arcname=arc, filter=keep if p == server else None)
                 tar.add(snapshot_dir, arcname="snapshot")
-        finally:
             proc.stdin.close()
-            code = proc.wait()
-    if code:
-        raise RuntimeError(f"{encrypt[0]} exited {code}")
+        except BrokenPipeError as err:  # the encryptor died: its exit code says more
+            raise RuntimeError(f"{encrypt[0]} exited {proc.wait()}") from err
+    if proc.returncode:
+        raise RuntimeError(f"{encrypt[0]} exited {proc.returncode}")
 
 
 def prune(dest: Path, keep: int) -> list[Path]:
@@ -174,7 +170,8 @@ def write_metrics(textfile_dir: Path, name: str, values: dict[str, float]) -> No
 
 
 def push(archive: Path, remote: str, ssh_key: Path) -> None:
-    ssh = f"ssh -i {ssh_key} -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+    ssh = shlex.join(["ssh", "-i", str(ssh_key), "-o", "BatchMode=yes",
+                      "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=20"])
     subprocess.run(["rsync", "-t", "--timeout=300", "-e", ssh, str(archive), remote],
                    check=True, timeout=1800)
 

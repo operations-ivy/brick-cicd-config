@@ -2,11 +2,9 @@
 
 import io
 import json
-import os
 import socket
 import sqlite3
 import stat
-import sys
 import tarfile
 import tempfile
 import unittest
@@ -39,7 +37,7 @@ def fake_kubectl(tmp: Path, items: list[dict] | None, fail: bool = False) -> str
 
 class Run(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.root = self.tmp / "root"
         server = self.root / SERVER
         (server / "db").mkdir(parents=True)
@@ -75,7 +73,7 @@ class Run(unittest.TestCase):
 
     def metrics(self, name: str) -> dict[str, float]:
         lines = (self.tmp / "textfile" / f"{name}.prom").read_text().splitlines()
-        return {k: float(v) for k, v in (l.split() for l in lines if not l.startswith("#"))}
+        return {k: float(v) for k, v in (ln.split() for ln in lines if not ln.startswith("#"))}
 
     def test_archive_contents(self):
         code, err = self.run_backup()
@@ -149,6 +147,7 @@ class Run(unittest.TestCase):
     def test_encrypt_failure_removes_partial(self):
         code, err = self.run_backup("--encrypt", "false")
         self.assertEqual(code, 1)
+        self.assertIn("false exited 1", err)
         self.assertEqual(self.archives(), [])
 
     def test_offsite_failure_keeps_local_and_fails(self):
@@ -171,7 +170,7 @@ class Run(unittest.TestCase):
 
 class Metrics(unittest.TestCase):
     def test_timestamps_keep_full_precision(self):
-        d = Path(tempfile.mkdtemp())
+        d = Path(self.enterContext(tempfile.TemporaryDirectory()))
         cp.write_metrics(d, "m", {"t": 1796594123.25, "n": 3949})
         self.assertIn("brick_cp_backup_t 1796594123.25\n", (d / "m.prom").read_text())
         self.assertIn("brick_cp_backup_n 3949\n", (d / "m.prom").read_text())
@@ -179,7 +178,7 @@ class Metrics(unittest.TestCase):
 
 class Prune(unittest.TestCase):
     def test_keeps_newest_by_name(self):
-        dest = Path(tempfile.mkdtemp())
+        dest = Path(self.enterContext(tempfile.TemporaryDirectory()))
         names = [f"h-k3s-2026120{d}T034000Z{cp.SUFFIX}" for d in range(1, 10)]
         for n in names:
             (dest / n).write_text("x")
