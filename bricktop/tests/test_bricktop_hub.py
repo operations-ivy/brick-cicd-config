@@ -27,7 +27,7 @@ class FakeDevice:
         self.calls.append(("speed", channel, duty))
 
     def set_color(self, channel, mode, colors, speed="normal"):
-        self.calls.append(("color", channel, mode, tuple(colors[0])))
+        self.calls.append(("color", channel, mode, tuple(colors[0]), len(colors)))
 
 
 class Curve(unittest.TestCase):
@@ -129,7 +129,7 @@ class Loop(unittest.TestCase):
         h.step()
         self.assertIn(("speed", "fan2", 35), self.dev.calls)
         self.assertIn(("speed", "fan3", 35), self.dev.calls)
-        self.assertIn(("color", "led1", "fixed", hub.LIGHTS["ok"][1]), self.dev.calls)
+        self.assertEqual([c for c in self.dev.calls if c[0] == "color"], [])  # ok: the show thread draws
         text = (self.dir / "bricktop_hub.prom").read_text()
         self.assertIn('bricktop_hub_fan_rpm{fan="fan2"} 1045', text)
         self.assertNotIn('fan="fan1"', text.split("bricktop_hub_fan_stalled")[0])  # the empty channel
@@ -164,7 +164,61 @@ class Loop(unittest.TestCase):
         self.now += hub.LIGHT_POLL
         h.step()  # fail
         colours = [c for c in self.dev.calls if c[0] == "color"]
-        self.assertEqual([c[2] for c in colours], ["fixed", "pulse"])
+        self.assertEqual([c[2] for c in colours], ["pulse"])  # ok is the show's, fail is set once
+
+    def colour_calls(self):
+        return [c for c in self.dev.calls if c[0] == "color"]
+
+    def test_the_show_draws_while_ok_or_active(self):
+        for state in sorted(hub.SHOW):
+            with self.subTest(state=state):
+                self.dev.calls.clear()
+                h = self.make(state=lambda: state)
+                h.step()
+                h.draw()
+                (_, _, mode, _, count), = self.colour_calls()
+                self.assertEqual((mode, count), ("super-fixed", hub.STRIP_LEDS))
+
+    def test_the_show_matches_the_pironman_nodes_frame(self):
+        h = self.make()
+        h.step()
+        h.draw()
+        (_, _, _, sent, _), = self.colour_calls()
+        self.assertEqual(sent, hub.neon.to_pixel(hub.neon.frame(self.now, hub.STRIP_LEDS)[0]))
+
+    def test_warn_fail_and_unknown_stop_the_show(self):
+        for state in hub.LIGHTS:
+            with self.subTest(state=state):
+                self.dev.calls.clear()
+                h = self.make(state=lambda: state)
+                h.step()
+                h.draw()  # draws nothing: the state's own colour stays
+                self.assertEqual([c[2] for c in self.colour_calls()], [hub.LIGHTS[state][0]])
+
+    def test_every_state_is_either_the_show_or_a_colour(self):
+        self.assertEqual(hub.SHOW | set(hub.LIGHTS), set(hub.STATES.values()))
+        self.assertFalse(hub.SHOW & set(hub.LIGHTS))
+
+    def test_the_show_thread_draws_until_stopped(self):
+        import threading
+        h = self.make()
+        h.step()
+        stop = threading.Event()
+        drawn = []
+        h.draw = lambda: (drawn.append(1), len(drawn) >= 3 and stop.set())
+        h.show(stop)
+        self.assertEqual(len(drawn), 3)
+
+    def test_a_failing_frame_backs_off_instead_of_spinning(self):
+        h = self.make()
+        stop = mock.Mock()
+        stop.is_set.side_effect = [False, True]
+        def broken():
+            raise OSError("hub gone")
+        h.draw = broken
+        with self.assertLogs("bricktop-hub", "ERROR"):
+            h.show(stop)
+        stop.wait.assert_called_once_with(5.0)
 
     def test_the_fans_are_not_resent_when_nothing_changes(self):
         h = self.make()

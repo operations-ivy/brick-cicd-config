@@ -68,6 +68,12 @@ class Frames(unittest.TestCase):
                           for k in range(50))
             self.assertLess(closest, 60, f"LED {i}")
 
+    def test_a_longer_strip_keeps_the_same_timing(self):
+        # bricktop's 10-LED strip: the same pulse, glitch and sweep as the 4-LED cases.
+        for dt in (0.0, 0.3, 1.0):
+            self.assertEqual(leds.frame(T0 + dt, 10)[0], leds.frame(T0 + dt)[0])
+        self.assertEqual(len(leds.frame(T0, 10)), 10)
+
     def test_pixels_are_bytes_within_the_brightness_cap(self):
         cap = round(255 * leds.BRIGHTNESS)
         for dt in range(0, 64):
