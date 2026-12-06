@@ -1,0 +1,102 @@
+"""pironman/brick_neon_leds.py: the frames and the pironman5 config (stdlib unittest; no LEDs needed)."""
+
+import colorsys
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import brick_neon_leds as leds
+
+# homelab-context docs/theme.md: the accents the LEDs are pushed from.
+THEME = {"blue": "#3e9fe1", "cyan": "#5fc4e8", "violet": "#9b60e4", "pink": "#e07a90"}
+T0 = 1796200000.0  # an arbitrary wall-clock time
+
+
+def hue(rgb) -> float:
+    return colorsys.rgb_to_hsv(*(c / 255 for c in rgb))[0] * 360
+
+
+def hex_rgb(text: str) -> tuple[int, int, int]:
+    return tuple(int(text[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def minute(t: float) -> float:
+    return t - t % 60
+
+
+class Palette(unittest.TestCase):
+    def test_each_led_color_keeps_its_theme_hue(self):
+        for rgb, (name, theme) in zip(leds.PALETTE, THEME.items()):
+            diff = abs(hue(rgb) - hue(hex_rgb(theme)))
+            self.assertLess(min(diff, 360 - diff), 15, name)
+
+    def test_the_gradient_loops_through_the_palette(self):
+        self.assertEqual(leds.gradient(0.0), leds.PALETTE[0])
+        self.assertEqual(leds.gradient(1.0), leds.PALETTE[0])
+        for i, color in enumerate(leds.PALETTE):
+            self.assertEqual(leds.gradient(i / len(leds.PALETTE)), color)
+
+
+class Frames(unittest.TestCase):
+    def test_a_frame_depends_only_on_the_time(self):
+        # What keeps the nodes in step: no state, no per-node seed.
+        for dt in (0.0, 1.234, 17.5, 59.9):
+            self.assertEqual(leds.frame(T0 + dt), leds.frame(T0 + dt))
+
+    def test_pulse_stays_between_its_floor_and_full(self):
+        levels = [leds.pulse(T0 + i / 100) for i in range(400)]
+        self.assertGreaterEqual(min(levels), 0.6)
+        self.assertLessEqual(max(levels), 1.0)
+        self.assertAlmostEqual(max(levels), 1.0, places=2)
+
+    def test_one_half_second_glitch_per_cycle(self):
+        cycle = int(T0 // leds.CYCLE_S) + 1
+        glitched = [i for i in range(int(leds.CYCLE_S * leds.FPS))
+                    if 0 <= i / leds.FPS - leds.glitch_start(cycle) < leds.GLITCH_S]
+        self.assertEqual(len(glitched), leds.GLITCH_S * leds.FPS)
+        self.assertTrue(6.0 <= leds.glitch_start(cycle) <= leds.CYCLE_S - 6.0)
+
+    def test_the_minute_sweep_passes_every_led(self):
+        top = minute(T0) + 60
+        step = leds.SWEEP_S / 50
+        for i in range(leds.COUNT):
+            closest = min(sum(abs(a - b) for a, b in zip(leds.frame(top + k * step)[i], leds.PALETTE[1]))
+                          for k in range(50))
+            self.assertLess(closest, 60, f"LED {i}")
+
+    def test_pixels_are_bytes_within_the_brightness_cap(self):
+        cap = round(255 * leds.BRIGHTNESS)
+        for dt in range(0, 64):
+            for pixel in map(leds.to_pixel, leds.frame(T0 + dt / 2)):
+                self.assertTrue(all(isinstance(c, int) and 0 <= c <= cap for c in pixel))
+        self.assertEqual(leds.to_pixel(leds.OFF), (0, 0, 0))
+
+
+class Pironman5Config(unittest.TestCase):
+    def write(self, system: dict) -> Path:
+        path = Path(tempfile.mkdtemp()) / "config.json"
+        path.write_text(json.dumps({"system": system, "other": {"keep": 1}}))
+        return path
+
+    def test_idles_its_led_driver_and_keeps_the_rest(self):
+        path = self.write({"rgb_enable": True, "rgb_led_count": 4, "oled_enable": True})
+        self.assertTrue(leds.idle_pironman5(path))
+        config = json.loads(path.read_text())
+        self.assertEqual(config["system"], {"rgb_enable": False, "rgb_led_count": 0, "oled_enable": True})
+        self.assertEqual(config["other"], {"keep": 1})
+
+    def test_an_idle_config_is_left_alone(self):
+        path = self.write({"rgb_enable": False, "rgb_led_count": 0})
+        before = path.read_text()
+        self.assertFalse(leds.idle_pironman5(path))
+        self.assertEqual(path.read_text(), before)
+
+
+class Cli(unittest.TestCase):
+    def test_unknown_arguments_are_exit_2(self):
+        self.assertEqual(leds.main(["--bogus"]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

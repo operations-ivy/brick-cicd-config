@@ -1,0 +1,15 @@
+[Unit]
+Description=Pironman case LEDs in the Retro CRT accents, in step across nodes
+After=pironman5.service time-sync.target
+Wants=time-sync.target
+
+[Service]
+# pironman5's venv has the LED libraries (neopixel_spi, board).
+ExecStart=/opt/pironman5/venv/bin/python3 /usr/local/lib/brick-neon-leds/brick_neon_leds.py
+ExecStopPost=-/opt/pironman5/venv/bin/python3 /usr/local/lib/brick-neon-leds/brick_neon_leds.py --off
+Restart=always
+RestartSec=5
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

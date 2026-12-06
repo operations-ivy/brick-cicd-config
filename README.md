@@ -17,6 +17,7 @@ shows how that's going.
 | `brick9000` (Docker) | Caddy on ports 80 and 443: every app at `https://<name>.brick.nozdormu.cloud` | The front door for the whole homelab; the board stays reachable when the cluster is down |
 | `brick9000` (systemd timer) | `brick-mirror`: offline copies of the brick repos | Material for rebuilding the cluster, kept outside it |
 | cluster (`jenkins` namespace, on brick2000) | Jenkins: maintenance jobs, later builds and tests in agent pods | Nothing it does needs to work while the cluster is down; keeps compiling off brick9000 |
+| `brick2000`, `brick666`, `brick420` (hosts, k3s nodes in Pironman cases) | `pironman/`: the case LEDs in the theme's accents, in step on all three; pironman5 kept quiet | Case hardware, driven from the host like bricktop's hub |
 | `bricktop` (host, a k3s worker) | `bricktop-hub`: the NZXT hub's fan curve, the HUE 2 strip's colour by the board's state, hub metrics | Cooling has to work when the cluster doesn't (boot, k3s down) |
 | `brick1982` (host) | 7" touchscreen: the neon panel (operations-ivy/brick-panel) or LCARS (operations-ivy/rpi_lcars); host tooling from here | Needs the screen; left the cluster 2026-10-14 to become a wall display |
 | `lidlesseye` (host) | The OctoCam (a Pi Zero W and its camera): MediaMTX streams it (`lidlesseye/`: RTSP :8554, WebRTC :8889, HLS :8888, metrics :9998) and node-exporter; `sh lidlesseye/install.sh` on the Pi sets it up (it asks for sudo). The cluster takes the snapshots (brick-k8s-config's `cameras/`) | The camera; a Zero W only encodes, in hardware |
@@ -1150,6 +1151,37 @@ ssh zaphod@192.168.1.165 'sh /tmp/bricktop-install/install.sh; rm -rf /tmp/brick
 - liquidctl and the service share one USB device: stop `bricktop-hub`
   before running `liquidctl` by hand. The motherboard's ASUS Aura
   controller (`0b05:18a3`) isn't liquidctl's, and is left alone.
+
+## Pironman nodes: the case LEDs
+
+brick2000, brick666 and brick420 sit in SunFounder Pironman cases, whose
+`pironman5` service runs the fans, the OLED and four RGB LEDs. `pironman/`
+takes over the LEDs and leaves the rest to it. Install or update it on a node
+from a copy of the directory, after pironman5 (sudo is passwordless there):
+
+```bash
+scp -r pironman zaphod@<node>:/tmp/pironman-install
+ssh zaphod@<node> 'sh /tmp/pironman-install/install.sh; rm -rf /tmp/pironman-install'
+```
+
+- **`brick-neon-leds.service`** runs `brick_neon_leds.py` with pironman5's
+  venv (it has `neopixel_spi`). The show: the theme's four accents (blue,
+  cyan, violet, pink, at LED saturation) flowing round the case, one lap per
+  4 s; two pulse beats every 2 s; a half-second glitch once every 32 s; a
+  cyan sweep at the top of each minute. Each frame is a function of the wall
+  clock alone, and the nodes are NTP-synced (within about 20 ms, under one
+  frame at 40 fps), so all three show the same frame together without
+  talking to each other. About 1.5% of a core. Stopping it blanks the LEDs.
+- **pironman5's LED driver is idled:** `rgb_led_count` 0 and `rgb_enable`
+  false in its `config.json` (in `/opt/pironman5/`, or inside its package on
+  older versions). Its CLI refuses a count of 0, and with `rgb_enable` false
+  alone it still blanks the LEDs every second. A pironman5 reinstall resets
+  this: run `install.sh` again.
+- **pironman5 kept quiet:** no `--debug-level` on its unit, and its
+  InfluxDB with the HTTP and continuous-query logs off, at level `error`.
+  brick2000 logged about 10,000 lines an hour before (2026-12-06).
+- Brightness, speeds and the palette are constants at the top of
+  `brick_neon_leds.py`; `tests/` checks the colors keep the theme's hues.
 
 ## Metrics
 
