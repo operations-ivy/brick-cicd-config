@@ -35,7 +35,8 @@ sudo install -m 644 "$here/brick_neon_leds.py" /usr/local/lib/brick-neon-leds/
 sudo install -m 644 "$here/brick-neon-leds.service" /etc/systemd/system/
 sudo systemctl daemon-reload
 [ -n "$restart" ] && sudo systemctl restart pironman5
-sudo systemctl enable --quiet brick-neon-leds
+# reenable: moves an older install's multi-user.target link to pironman5's.
+sudo systemctl reenable --quiet brick-neon-leds
 sudo systemctl restart brick-neon-leds
 sleep 3
 systemctl is-active pironman5 brick-neon-leds

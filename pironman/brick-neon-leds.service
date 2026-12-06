@@ -12,4 +12,6 @@ RestartSec=5
 Nice=5
 
 [Install]
-WantedBy=multi-user.target
+# Not multi-user.target: pironman5 starts after it, so that would be an
+# ordering cycle, and systemd drops this unit at boot (brick420, 2026-12-06).
+WantedBy=pironman5.service
