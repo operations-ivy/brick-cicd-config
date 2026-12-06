@@ -106,8 +106,8 @@ class PowerDown(unittest.TestCase):
         self.assertIn("uncordon brick2000", error)
         self.assertEqual(self.log(), [])
 
-    def test_brick420_and_unknown_nodes_are_refused(self):
-        self.assertIn("control plane", self.go(NODE="brick420")[0])
+    def test_the_control_plane_and_unknown_nodes_are_refused(self):
+        self.assertIn("control plane", self.go(NODE="brickronomicon")[0])
         self.assertIn("NODE must be one of", self.go(NODE="brick69")[0])
         self.assertEqual(self.log(), [])
 

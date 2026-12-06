@@ -64,18 +64,18 @@ class Pure(unittest.TestCase):
         with self.assertRaises(SystemExit):
             mt.until_for("2h", 0)
 
-    def test_choices_are_seen_bricks_plus_maintenance_never_brick420(self):
-        got = mt.choices(["brick420", "brick2000", "brick666"], ["brick9000", "brick1982", "brick420", "laptop"],
-                         ["brick69"])
-        self.assertEqual(got, ["brick69", "brick666", "brick1982", "brick2000", "brick9000"])
+    def test_choices_are_seen_bricks_plus_maintenance_never_the_control_plane(self):
+        got = mt.choices(["brick420", "brick2000", "brick666", "brickronomicon"],
+                         ["brick9000", "brick1982", "brickronomicon", "laptop"], ["brick69"])
+        self.assertEqual(got, ["brick69", "brick420", "brick666", "brick1982", "brick2000", "brick9000"])
 
     def test_a_scraped_host_is_listed_whatever_its_name(self):
         # lidlesseye has its own scrape job but isn't a brick; the laptop has neither.
         got = mt.choices(["brick2000"], ["brick9000", "laptop"], [], ["lidlesseye", "brick9000", "brick1982:9100"])
         self.assertEqual(got, ["brick1982", "brick2000", "brick9000", "lidlesseye"])
 
-    def test_junk_and_brick420_never_listed(self):
-        self.assertEqual(mt.choices([], [], ["brick420"], ["10.42.0.7:8080", "Not A Host", ""]), [])
+    def test_junk_and_the_control_plane_never_listed(self):
+        self.assertEqual(mt.choices([], [], ["brickronomicon"], ["10.42.0.7:8080", "Not A Host", ""]), [])
 
     def test_active_windows(self):
         self.assertEqual(mt.active({"a": 50, "b": 200, "c": math.inf}, 100), {"b": 200, "c": math.inf})
@@ -87,7 +87,7 @@ class WithStubs(unittest.TestCase):
         self.addCleanup(self.push.close)
         self.prom = StubPrometheus({
             "brick_maintenance_until_seconds": [({"node": "brick666"}, 1.0), ({"node": "brick1982"}, math.inf)],
-            "kube_node_status_condition": [({"node": "brick420"}, 1), ({"node": "brick2000"}, 1)],
+            "kube_node_status_condition": [({"node": "brickronomicon"}, 1), ({"node": "brick2000"}, 1)],
             "node_uname_info": [({"nodename": "brick9000"}, 1)],
             'up{job=~".+-node"}': [({"instance": "lidlesseye"}, 0)],
         })
@@ -130,9 +130,9 @@ class WithStubs(unittest.TestCase):
                 self.run_window(NODE=node, DURATION="1h", END="false")
         self.assertEqual(self.push.calls, [])
 
-    def test_brick420_is_refused(self):
+    def test_the_control_plane_is_refused(self):
         with self.assertRaises(SystemExit):
-            self.run_window(NODE="brick420", DURATION="1h", END="false")
+            self.run_window(NODE="brickronomicon", DURATION="1h", END="false")
         self.assertEqual(self.push.calls, [])
 
     def test_refresh_prunes_ended_windows_and_writes_choices(self):

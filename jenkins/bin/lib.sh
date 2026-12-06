@@ -1,7 +1,7 @@
 # Shared by the job scripts in this directory. Sourced, not run.
 
-# brick420, the k3s server (its API certificate covers the name).
-BRICK_SERVER=${BRICK_SERVER:-brick420}
+# brickronomicon, the k3s server since 2026-12-06 (its API certificate covers the name).
+BRICK_SERVER=${BRICK_SERVER:-brickronomicon}
 # Hosts outside the cluster, reached over SSH by name: the router's DNS
 # resolves each from its DHCP lease, so a host that moves to a new address
 # needs no change here. brick9000's old address, 192.168.1.221, is the
@@ -22,7 +22,7 @@ GITHUB=https://github.com/operations-ivy
 
 # Point kubectl and helm at the cluster. In the cluster that's the jenkins
 # ServiceAccount, which kubectl finds by itself (its Roles are in values.yaml);
-# anywhere else, a kubeconfig fetched from brick420 over SSH for this run only.
+# anywhere else, a kubeconfig fetched from the server over SSH for this run only.
 use_cluster() {
     [ -z "${KUBERNETES_SERVICE_HOST:-}" ] || return 0
     KUBECONFIG=$(mktemp)
