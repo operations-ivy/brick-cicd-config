@@ -2,7 +2,8 @@
 # Install or update bricktop's host tooling. Run on bricktop from a copy of
 # this directory (sudo, passwordless there). Safe to run again.
 #
-# - bricktop-hub: the NZXT hub's fan curve, the strip's colour, metrics for
+# - bricktop-hub: the NZXT hub's fan curve, the strip (the Pironman nodes' neon
+#   show while the board is ok, brick_neon_leds.py), metrics for
 #   node-exporter's textfile collector (bricktop_hub.py).
 # - nct6775 at boot: the board's NCT6798D, so node-exporter reads the pump
 #   and the CPU fan header (node_hwmon_fan_rpm).
@@ -20,7 +21,7 @@ echo nct6775 | sudo tee /etc/modules-load.d/nct6775.conf >/dev/null
 sudo modprobe nct6775
 
 sudo install -d /usr/local/lib/bricktop-hub /var/lib/node-exporter-textfile
-sudo install -m 644 "$here/bricktop_hub.py" /usr/local/lib/bricktop-hub/
+sudo install -m 644 "$here/bricktop_hub.py" "$here/brick_neon_leds.py" /usr/local/lib/bricktop-hub/
 sudo install -m 644 "$here/bricktop-hub.service" "$here/bricktop-cpu-cap.service" /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --quiet --now bricktop-cpu-cap

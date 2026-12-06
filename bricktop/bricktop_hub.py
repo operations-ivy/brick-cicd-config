@@ -3,8 +3,11 @@
 
 Every POLL seconds it reads the CPU package temperature and sets the hub's two
 fans on CURVE. Every LIGHT_POLL seconds it asks Prometheus for brick-status'
-overall state and colours the HUE 2 strip by it. Each loop it writes the hub's
-readings for node-exporter's textfile collector.
+overall state and colours the HUE 2 strip by it: while the board is ok or
+active, the strip runs the Pironman nodes' neon show (pironman/brick_neon_leds.py,
+symlinked here), in step with them off the wall clock, at neon.FPS from a
+thread of its own; warn, fail and unknown keep their own colours. Each loop it
+writes the hub's readings for node-exporter's textfile collector.
 
 It runs on the host, not in k3s, because cooling has to work when the cluster
 doesn't: at boot, and with k3s down.
@@ -22,12 +25,15 @@ import math
 import os
 import signal
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import brick_neon_leds as neon
 
 log = logging.getLogger("bricktop-hub")
 
@@ -36,6 +42,8 @@ LIGHT_POLL = 30.0  # seconds between asking Prometheus for the board's state
 LIGHT_REFRESH = 600.0  # set the strip again anyway: the hub forgets it on power loss
 FANS = ("fan2", "fan3")  # fan1 is empty (liquidctl status, 2026-11-28)
 LED = "led1"  # one HUE 2 LED Strip 300 mm; led2 is empty
+STRIP_LEDS = 10  # on that strip
+SHOW = {"ok", "active"}  # board states the strip shows as the neon show
 # (°C of the CPU package, fan duty %), straight lines between the points.
 CURVE = ((40, 35), (55, 45), (65, 60), (75, 85), (82, 100))
 FLOOR = 35  # DC fans can stall lower than this
@@ -53,8 +61,8 @@ HWMON = Path("/sys/class/hwmon")
 # 3 warn, 4 fail) as the strip's mode and colour, in the board's neon.
 STATES = {0: "ok", 1: "active", 2: "unknown", 3: "warn", 4: "fail"}
 LIGHTS = {
-    "ok": ("fixed", (0, 90, 110)),  # cyan, dim
-    "active": ("fixed", (140, 0, 120)),  # magenta: a build or deploy running
+    "ok": ("super-fixed", None),  # the neon show (SHOW)
+    "active": ("super-fixed", None),  # the neon show (SHOW); a build or deploy running
     "unknown": ("fixed", (40, 40, 50)),  # dim white: no answer from Prometheus
     "warn": ("fixed", (200, 90, 0)),  # amber
     "fail": ("pulse", (255, 0, 20)),  # red, pulsing
@@ -206,24 +214,48 @@ class Hub:
         self.light_at = -math.inf  # when the board's state was last asked for
         self.light_set_at = -math.inf  # when the strip was last set
         self.stalls = StallWatch()
+        self.lock = threading.Lock()  # the show thread and the loop share the hub
 
     def set_fans(self, duty: int) -> None:
-        for fan in FANS:
-            self.device.set_fixed_speed(fan, duty)
+        with self.lock:
+            for fan in FANS:
+                self.device.set_fixed_speed(fan, duty)
         if duty != self.duty:
             log.info("fans at %d%%", duty)
         self.duty = duty
 
     def set_light(self, state: str) -> None:
-        mode, colour = LIGHTS[state]
-        self.device.set_color(LED, mode, [colour], speed="slower")
-        if state != self.light:
-            log.info("strip shows %s", state)
-        self.light, self.light_set_at = state, self.clock()
+        with self.lock:
+            if state not in SHOW:  # the show thread draws the others
+                mode, colour = LIGHTS[state]
+                self.device.set_color(LED, mode, [colour], speed="slower")
+            if state != self.light:
+                log.info("strip shows %s", state)
+            self.light, self.light_set_at = state, self.clock()
+
+    def draw(self) -> None:
+        """One frame of the neon show, while the board's state is one SHOW lets through."""
+        colours = [list(neon.to_pixel(c)) for c in neon.frame(self.wall(), STRIP_LEDS)]
+        with self.lock:  # checked under the lock, so a frame never overwrites a warn or fail
+            if self.light in SHOW:
+                self.device.set_color(LED, "super-fixed", colours)
+
+    def show(self, stop: threading.Event) -> None:
+        """The show thread: a frame on each 1/neon.FPS boundary of the wall clock, like the nodes."""
+        step = 1.0 / neon.FPS
+        while not stop.is_set():
+            try:
+                self.draw()
+            except Exception:  # the loop notices a hub that's gone; keep the show from spinning
+                log.exception("strip frame failed")
+                stop.wait(5.0)
+            stop.wait(step - self.wall() % step)
 
     def step(self) -> None:
         """One poll: fans, maybe the strip, then the metrics file."""
-        reading = parse_status(self.device.get_status())
+        with self.lock:
+            status = self.device.get_status()
+        reading = parse_status(status)
         stalled = self.stalls.update(reading)
         try:
             temp = self.temp()
@@ -270,11 +302,14 @@ def main() -> int:
         for line in dev.initialize() or ():
             log.info("hub: %s %s", line[0], line[1])
         hub = Hub(dev)
+        stop_show = threading.Event()
+        threading.Thread(target=hub.show, args=(stop_show,), name="show", daemon=True).start()
         try:
             while True:
                 hub.step()
                 time.sleep(POLL)
         finally:
+            stop_show.set()
             # Whatever stops the loop, leave the fans cooling.
             try:
                 hub.set_fans(FAILSAFE)

@@ -1129,11 +1129,16 @@ ssh zaphod@192.168.1.165 'sh /tmp/bricktop-install/install.sh; rm -rf /tmp/brick
     100% if the temperature can't be read, if a fan with a duty reads 0 rpm
     for three polls, or when the service stops. A hub that stops answering
     ends the loop, and systemd restarts it.
-  - **The strip** (`led1`: one HUE 2 LED Strip 300 mm) shows brick-status'
-    overall state, from `brick_status_overall_state` on
-    `prometheus.brick.nozdormu.cloud`: cyan ok, magenta active, amber warn,
-    red pulsing fail, dim white when Prometheus doesn't answer. It's set
-    again every 10 minutes (the hub forgets it on power loss).
+  - **The strip** (`led1`: one HUE 2 LED Strip 300 mm, 10 LEDs) follows
+    brick-status' overall state, from `brick_status_overall_state` on
+    `prometheus.brick.nozdormu.cloud`. While it's ok or active, the strip
+    runs the Pironman nodes' neon show (`brick_neon_leds.py`, a symlink to
+    `pironman/`'s, so there's one copy) in step with them: a thread sends a
+    10-LED frame (`super-fixed`) on every 1/40 s of the wall clock, about 3%
+    of a core (the hub takes over 300 frames a second). Amber warn, red
+    pulsing fail and dim white when Prometheus doesn't answer stop the show
+    until the state clears. A static state is set again every 10 minutes
+    (the hub forgets it on power loss).
   - **Metrics:** `bricktop_hub_*` (each fan's rpm, duty and stall, the hub's
     noise level, the CPU temperature, the target duty, the strip's state)
     go to `/var/lib/node-exporter-textfile/bricktop_hub.prom`, which the
@@ -1171,7 +1176,8 @@ ssh zaphod@<node> 'sh /tmp/pironman-install/install.sh; rm -rf /tmp/pironman-ins
   cyan sweep at the top of each minute. Each frame is a function of the wall
   clock alone, and the nodes are NTP-synced (within about 20 ms, under one
   frame at 40 fps), so all three show the same frame together without
-  talking to each other. About 1.5% of a core. Stopping it blanks the LEDs.
+  talking to each other. bricktop's HUE 2 strip runs the same show (see
+  "bricktop"). About 1.5% of a core. Stopping it blanks the LEDs.
 - **pironman5's LED driver is idled:** `rgb_led_count` 0 and `rgb_enable`
   false in its `config.json` (in `/opt/pironman5/`, or inside its package on
   older versions). Its CLI refuses a count of 0, and with `rgb_enable` false
