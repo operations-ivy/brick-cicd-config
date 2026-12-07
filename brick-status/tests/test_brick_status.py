@@ -537,6 +537,25 @@ class ChecksTest(unittest.TestCase):
         self.assertEqual([(c.name, c.state) for c in checks.ratings_checks(fine)], [("igdb ratings", "ok")])
         self.assertEqual(checks.ratings_checks(FakeProm({})), [])
 
+    def test_timeline_amber_when_milestones_lag_three_weeks(self):
+        day = 86400
+
+        def prom(merge, milestone):
+            return FakeProm({"timeline_newest_merge_timestamp_seconds": [({}, merge)],
+                             "timeline_newest_milestone_timestamp_seconds": [({}, milestone)]})
+
+        [behind] = checks.timeline_checks(prom(100 * day, 70 * day))
+        self.assertEqual((behind.name, behind.state, behind.detail),
+                         ("timeline", "warn", "milestones 30 days behind the merges: add some"))
+        self.assertEqual([c.state for c in checks.timeline_checks(prom(100 * day, 79 * day))], ["ok"])
+        self.assertEqual([c.state for c in checks.timeline_checks(prom(100 * day, 101 * day))], ["ok"])
+        self.assertEqual(checks.timeline_checks(FakeProm({})), [])
+
+    def test_timeline_behind_never_pages(self):
+        summary = checks.summarize([checks.Check("cluster", "timeline", "warn", "milestones 30 days behind")])
+        found, _ = notify.find_problems(summary, internet=True, vitals=[])
+        self.assertEqual(found, [])
+
     def test_ratings_failure_never_pages(self):
         summary = checks.summarize([checks.Check("cluster", "igdb ratings", "warn", "failed at the last scan")])
         found, _ = notify.find_problems(summary, internet=True, vitals=[])
