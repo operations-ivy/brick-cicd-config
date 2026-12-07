@@ -2,6 +2,7 @@
 
 import io
 import json
+import shutil
 import socket
 import sqlite3
 import stat
@@ -157,6 +158,8 @@ class Run(unittest.TestCase):
         self.assertEqual(len(self.archives()), 1)
         self.assertFalse((self.tmp / "textfile/brick_cp_backup_offsite.prom").exists())
 
+    # Jenkins' test pod has no rsync; the hosts and the laptop do.
+    @unittest.skipUnless(shutil.which("rsync"), "rsync isn't installed")
     def test_offsite_copy(self):
         remote = self.tmp / "remote"
         remote.mkdir()
