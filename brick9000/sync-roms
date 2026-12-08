@@ -27,6 +27,16 @@ includes() {
     }'
 }
 
+# brick2000's /extra is a USB drive mounted nofail: when it's away,
+# /extra/games is missing (rrsync refuses) or a bare folder, and --delete
+# below would empty the local copy (2026-12-07). Copy nothing unless
+# brick2000's roms folder has its NES games; fail, so systemd retries.
+nes=$(rsync --list-only -r -e "$ssh" "$src:roms/nes/" 2>/dev/null | grep -ci '[.]nes$' || true)
+if [ "${nes:-0}" -lt 100 ]; then
+    echo "sync-roms: brick2000's roms/nes has ${nes:-0} games (its /extra drive away?); copying nothing" >&2
+    exit 1
+fi
+
 playlists() {
     (cd "$(dirname "$0")/../brick-retro" && python3 -m brick_retro games)
 }
