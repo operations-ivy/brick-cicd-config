@@ -2,11 +2,17 @@
 [Unit]
 Description=Copy ROMs and BIOS files from brick2000 and rewrite the playlists
 After=network-online.target
+# A failed copy (brick2000 or its /extra drive away) is tried again every
+# 30 minutes, up to 6 times, instead of waiting a day for the timer.
+StartLimitIntervalSec=4h
+StartLimitBurst=7
 
 [Service]
 Type=oneshot
 EnvironmentFile=-%h/.config/brick-retro/env
 Environment=LOG_FORMAT=json
 ExecStart=%h/brick-cicd-config/brick9000/sync-roms
+Restart=on-failure
+RestartSec=30min
 # How the run went, for Prometheus (brick_status/jobs.py); '-': never fails the run.
 ExecStopPost=-/usr/bin/env PYTHONPATH=%h/brick-cicd-config/brick-status python3 -m brick_status.jobs brick-roms
