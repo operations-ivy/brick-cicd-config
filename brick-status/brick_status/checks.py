@@ -377,6 +377,27 @@ def ratings_checks(prom: Prometheus) -> list[Check]:
     return rows
 
 
+# timeline.brick's curated milestones are added by hand; the hourly
+# timeline-feed job pushes the newest one's date beside the newest merged pull
+# request's. Three weeks of merges with no milestone means they've lapsed
+# (they did, 2026-11-09 to 12-06).
+TIMELINE_LAG_DAYS = 21
+
+
+def timeline_checks(prom: Prometheus) -> list[Check]:
+    """One row: amber when the timeline's milestones are more than
+    TIMELINE_LAG_DAYS behind the newest merge. Never a page. Nothing pushed
+    yet, no row."""
+    merge = prom.query("timeline_newest_merge_timestamp_seconds")
+    milestone = prom.query("timeline_newest_milestone_timestamp_seconds")
+    if not merge or not milestone:
+        return []
+    behind = int((merge[0][1] - milestone[0][1]) // 86400)
+    if behind > TIMELINE_LAG_DAYS:
+        return [Check("cluster", "timeline", WARN, f"milestones {behind} days behind the merges: add some")]
+    return [Check("cluster", "timeline", OK, "milestones up to date")]
+
+
 def upnp_checks(prom: Prometheus) -> list[Check]:
     """The router's UPnP port forwards, from overwatch's UPnP watch: a forward
     that isn't on overwatch's allowed list means something on the LAN opened a
@@ -458,7 +479,7 @@ def argocd_checks(prom: Prometheus, now: float | None = None) -> list[Check]:
 def collect(prom: Prometheus, jenkins: Jenkins, internet: bool = True) -> list[Check]:
     """Run every check. A group whose Prometheus queries fail becomes one unknown check."""
     checks = build_checks(jenkins)
-    for group, fn in [("cluster", lambda p: cluster_checks(p, internet) + upnp_checks(p) + ratings_checks(p)),
+    for group, fn in [("cluster", lambda p: cluster_checks(p, internet) + upnp_checks(p) + ratings_checks(p) + timeline_checks(p)),
                       ("wigle", wigle_checks), ("argocd", argocd_checks)]:
         try:
             checks.extend(fn(prom))
