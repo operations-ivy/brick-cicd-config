@@ -21,6 +21,6 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - run: pip install pyyaml
+      - run: pip install pyyaml structlog
       # The unit and functional tests, as the pre-push hook runs them.
       - run: scripts/test
