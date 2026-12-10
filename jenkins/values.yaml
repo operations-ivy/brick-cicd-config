@@ -27,10 +27,16 @@ controller:
   installPlugins: false
   overwritePlugins: true
 
-  # On the NVMe worker like Loki/Tempo/Prometheus: JENKINS_HOME churns
-  # (build logs, workspaces, repo mirrors), which wears SD cards out.
+  # On bricktop (SSD, amd64; the image is multi-arch): JENKINS_HOME churns
+  # (build logs, workspaces, repo mirrors), which wears SD cards out, and
+  # brick2000 is shedding its volumes (homelab-context stability.md,
+  # 2026-12-10). Moved with brick-k8s-config scripts/move-volume.
   nodeSelector:
-    chuck.io/storage-node: "true"
+    kubernetes.io/hostname: bricktop
+  tolerations:
+    - key: chuck.io/amd64
+      operator: Exists
+      effect: NoSchedule
   resources:
     requests:
       cpu: 250m
@@ -307,7 +313,11 @@ extraObjects:
           restartPolicy: Never
           # Where the controller runs: its image is already there.
           nodeSelector:
-            chuck.io/storage-node: "true"
+            kubernetes.io/hostname: bricktop
+          tolerations:
+            - key: chuck.io/amd64
+              operator: Exists
+              effect: NoSchedule
           securityContext:
             runAsUser: 1000
             runAsGroup: 1000
