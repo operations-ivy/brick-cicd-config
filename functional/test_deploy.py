@@ -144,12 +144,26 @@ class DeployScripts:
         self.assertEqual(self.h.deploy().returncode, 0)
         self.assertEqual(self.h.head, main)
 
-    def test_a_missing_branch_stays_put(self):
+    def test_a_deleted_trial_branch_falls_back_to_main_for_good(self):
+        # A trial merged and its branch deleted used to leave the device on the
+        # trial's last commit until someone reset the branch by hand.
+        self.h.commit("pass", "try me", branch="trial")
+        self.h.follow("trial")
+        self.assertEqual(self.h.deploy().returncode, 0)
+        git(self.h.work, "push", "-q", "origin", "--delete", "trial")
+        main = self.h.commit("pass", "merged")
+        result = self.h.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("branch 'trial' is gone from GitHub", result.stderr)
+        self.assertEqual(self.h.head, main)
+        self.assertEqual(self.h.env_file.read_text(), "BRICK_DEPLOY_BRANCH=main\n")
+
+    def test_no_main_on_github_stays_put(self):
         before = self.h.head
-        self.h.follow("no-such-branch")
+        git(self.h.origin, "branch", "-m", "main", "renamed")
         result = self.h.deploy()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("no branch 'no-such-branch'", result.stderr)
+        self.assertIn("no branch 'main'", result.stderr)
         self.assertEqual(self.h.head, before)
 
 
