@@ -19,7 +19,16 @@ branch=${branch:-main}
 
 cd "$repo"
 git fetch --quiet --prune origin
-if ! target=$(git rev-parse --verify --quiet "origin/$branch^{commit}"); then
+if ! target=$(git rev-parse --verify --quiet "origin/$branch^{commit}") && [ "$branch" != main ]; then
+    # A trial branch merged (or deleted): follow main again, for good, instead
+    # of staying on the trial's last commit. The fetch above worked, so the
+    # branch is gone, not unreachable.
+    echo "deploy: branch '$branch' is gone from GitHub (merged or deleted); following main again" >&2
+    [ ! -f "$env_file" ] || sed -i "s/^BRICK_DEPLOY_BRANCH=.*/BRICK_DEPLOY_BRANCH=main/" "$env_file"
+    branch=main
+    target=$(git rev-parse --verify --quiet "origin/main^{commit}") || target=
+fi
+if [ -z "$target" ]; then
     echo "deploy: no branch '$branch' on GitHub; staying on $(git rev-parse --short HEAD)" >&2
     exit 1
 fi
