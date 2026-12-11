@@ -2,17 +2,16 @@
 #
 # The Pi Zero W's camera (ov5647) through MediaMTX's own libcamera, encoded by
 # the Pi's hardware H.264 encoder: one stream, `cam`, read over the LAN as
-#   RTSP    rtsp://lidlesseye:8554/cam   (VLC, Home Assistant, the cluster's
-#                                         snapshot CronJob: brick-k8s-config's
-#                                         cameras/)
+#   RTSP    rtsp://lidlesseye:8554/cam   (VLC, mpv, Home Assistant)
 #   WebRTC  http://lidlesseye:8889/cam   (a browser, low latency; Firefox
 #                                         needs OpenH264, which Debian's
 #                                         Firefox ESR turns off)
 #   HLS     http://lidlesseye:8888/cam   (any browser, ~2 s behind: its
 #                                         normal video player decodes it)
-# The Zero W only encodes: anything that decodes (snapshots, recording,
-# detection) runs on the cluster. Software-decoding 1080p on its one core
-# never kept up (tried 2026-11-24).
+# The Zero W only encodes: anything that decodes runs on the cluster.
+# Software-decoding 1080p on its one core never kept up (tried 2026-11-24).
+# Since 2026-12-10 this is only the live view: the sunrise and sunset stills
+# are the shutter's (shutter.py), at the sensor's full 2592x1944.
 
 logLevel: info
 logDestinations: [stdout]  # journald
@@ -37,7 +36,7 @@ playback: false
 rtsp: true
 # TCP only: VLC tries UDP first and, when that fails, falls back to an RTSP
 # dialect MediaMTX doesn't take ("invalid SETUP path", tried 2026-11-24).
-# Nothing here needs UDP: the snapshots read over TCP.
+# Nothing here needs UDP: every reader uses TCP.
 rtspTransports: [tcp]
 rtspAddress: :8554
 webrtc: true
@@ -55,11 +54,10 @@ moq: false
 paths:
   cam:
     source: rpiCamera
-    # 1080p (a snapshot is a frame of this, so also the snapshots' size) at
+    # 1080p at
     # 5 fps: a frame lasts 200 ms, so at night the shutter can stay open that
     # long. At 15 fps (2026-11-24 to 2026-11-30) it was capped at 66 ms and the
-    # night view was black. The watcher takes one frame a minute, so only the
-    # live view sees the lower rate.
+    # night view was black.
     rpiCameraWidth: 1920
     rpiCameraHeight: 1080
     rpiCameraFPS: 5
@@ -77,12 +75,16 @@ paths:
     # takes only the baseline profile ("codecs not supported by client" with
     # the encoder's auto choice, 2026-11-24). Every other reader takes it too.
     rpiCameraH264Profile: baseline
-    # A keyframe every 2 s (10 frames at 5 fps): a reader (a snapshot) starts
+    # A keyframe every 2 s (10 frames at 5 fps): a viewer starts
     # within 2 s.
     rpiCameraIDRPeriod: 10
     # Flip here if the octopus mount ends up upside down.
     rpiCameraHFlip: false
     rpiCameraVFlip: false
-    # The stream runs whether or not anyone reads it: a snapshot never waits
-    # for the camera to start.
-    sourceOnDemand: false
+    # The camera opens only while someone watches (the page's "Go live"), and
+    # closes 10 s after the last one leaves: the rest of the time the shutter
+    # (shutter.py) can take full-resolution stills. During a sunrise or sunset
+    # window the shutter stops MediaMTX altogether, so nobody can go live.
+    sourceOnDemand: true
+    sourceOnDemandStartTimeout: 15s
+    sourceOnDemandCloseAfter: 10s

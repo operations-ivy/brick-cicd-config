@@ -3,9 +3,11 @@
 # ov5647 camera) from this repo. Run on lidlesseye itself, from the git clone at
 # ~/brick-cicd-config: sh ~/brick-cicd-config/lidlesseye/install.sh
 #
-# - MediaMTX streams the camera (mediamtx.yml): RTSP on :8554, WebRTC on
-#   :8889, HLS on :8888, its metrics on :9998. It only encodes, in hardware; the cluster
-#   takes the snapshots (brick-k8s-config's cameras/).
+# - MediaMTX streams the camera (mediamtx.yml) while someone watches: RTSP on
+#   :8554, WebRTC on :8889, HLS on :8888, its metrics on :9998. It only
+#   encodes, in hardware.
+# - The shutter (shutter.py) on :8090 takes the photographer's full-resolution
+#   stills, stopping MediaMTX for each sunrise and sunset window.
 # - node-exporter on :9100, scraped by Prometheus like brick1982.
 #
 # Safe to rerun: it installs MediaMTX only when the pinned release isn't the
@@ -57,6 +59,31 @@ if [ "$changed" = yes ] || ! systemctl is-active -q mediamtx.service; then
     sudo systemctl restart mediamtx.service
 fi
 
+# The shutter: its own user (the camera's group), its script, the one sudo
+# rule it needs, and its service. visudo checks the rule before it goes in.
+if ! id shutter >/dev/null 2>&1; then
+    sudo useradd --system --no-create-home --shell /usr/sbin/nologin --groups video shutter
+fi
+sudo install -d -m 755 /usr/local/lib/shutter
+shutter_changed=no
+if ! cmp -s "$here/shutter.py" /usr/local/lib/shutter/shutter.py; then
+    sudo install -m 644 "$here/shutter.py" /usr/local/lib/shutter/shutter.py
+    shutter_changed=yes
+fi
+if ! sudo cmp -s "$here/shutter.sudoers" /etc/sudoers.d/shutter; then
+    sudo visudo -cf "$here/shutter.sudoers"
+    sudo install -m 440 "$here/shutter.sudoers" /etc/sudoers.d/shutter
+fi
+if ! cmp -s "$here/shutter.service" /etc/systemd/system/shutter.service; then
+    sudo install -m 644 "$here/shutter.service" /etc/systemd/system/shutter.service
+    sudo systemctl daemon-reload
+    shutter_changed=yes
+fi
+sudo systemctl enable shutter.service >/dev/null 2>&1
+if [ "$shutter_changed" = yes ] || ! systemctl is-active -q shutter.service; then
+    sudo systemctl restart shutter.service
+fi
+
 # Prometheus scrapes lidlesseye like brick1982 (brick-k8s-config's
 # kube-prometheus-stack values): node-exporter on :9100.
 if ! dpkg -s prometheus-node-exporter >/dev/null 2>&1; then
@@ -64,4 +91,5 @@ if ! dpkg -s prometheus-node-exporter >/dev/null 2>&1; then
 fi
 
 echo "lidlesseye: MediaMTX $MEDIAMTX_VERSION $(systemctl is-active mediamtx.service)," \
+    "shutter $(systemctl is-active shutter.service)," \
     "node-exporter $(systemctl is-active prometheus-node-exporter.service)"

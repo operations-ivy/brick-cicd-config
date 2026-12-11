@@ -1,0 +1,2 @@
+# The shutter (shutter.service) may stop and start the live view, nothing else.
+shutter ALL=(root) NOPASSWD: /usr/bin/systemctl stop mediamtx.service, /usr/bin/systemctl start mediamtx.service
