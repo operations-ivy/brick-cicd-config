@@ -1,6 +1,6 @@
 # systemd user unit: installed to ~/.config/systemd/user/ by install.sh.
 [Unit]
-Description=Copy ROMs and BIOS files from brick2000 daily
+Description=Copy ROMs and BIOS files from bricktop daily
 
 [Timer]
 OnBootSec=10min
