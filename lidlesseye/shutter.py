@@ -15,7 +15,7 @@ Standard library only: the Pi Zero W has no pip packages to keep current.
   GET    /status                  {"hold_until", "streaming", "shots"}
   POST   /hold?minutes=N          stop MediaMTX until now + N (at most HOLD_MAX)
   DELETE /hold                    start MediaMTX again
-  POST   /shoot?ev=-2,0,2,0,0     a bracket, while held: {"shot", "files"}
+  POST   /shoot?ev=-2,0,2,0,0     a bracket, while held: {"shot", "files", "metered"}
   GET    /shots/<shot>/<file>     one still
   DELETE /shots/<shot>            the shot, once downloaded
 """
@@ -53,21 +53,33 @@ DEFAULT_EVS = "-2,0,2,0,0"
 SHOT_NAME = re.compile(r"^\d{8}T\d{6}Z$")
 FILE_NAME = re.compile(r"^\d-ev[+-]\d+(\.\d+)?\.jpg$")
 # Full sensor, fine JPEG, no preview. White balance fixed at daylight: auto
-# white balance would grey out the very colours a sunrise is for. The live
-# view's `custom` exposure mode (ov5647-night.json: up to 200 ms and 16x
-# gain) keeps twilight shots from going to all gain and grain. -t gives
-# auto-exposure time to settle at each exposure value.
-STILL_ARGS = ["-n", "--width", "2592", "--height", "1944", "-q", "95",
-              "--awb", "daylight", "--denoise", "cdn_hq",
-              "--tuning-file", "/etc/mediamtx/ov5647-night.json"]
-METER_ARGS = ["-t", "1500", "--exposure", "custom", "--metadata", "-", "--metadata-format", "json"]
-# The bracket is set by hand from the metered exposure: auto-exposure's own
-# --ev does nothing once it's at its ceiling (133 ms at 8x in the dark: every
-# shot the same, 2026-12-10). A longer shutter beats more gain (less grain),
-# up to 1 s: a 1 s still takes ~13 s on the Zero (the sensor settles over a
-# few frames), so a dark bracket still fits in a minute. Gain 1-16.
-MAX_SHUTTER_US = 1_000_000
+# white balance would grey out the very colours a sunrise is for. Every still
+# is exposed by hand (--shutter, --gain): see meter().
+TUNING = ["--tuning-file", "/etc/mediamtx/ov5647-night.json"]
+STILL_ARGS = ["-n", "--immediate", "--width", "2592", "--height", "1944", "-q", "95",
+              "--awb", "daylight", "--denoise", "cdn_hq", *TUNING]
+# The meter: the camera's own auto-exposure can't be trusted here. In
+# daylight it settles on ~50x too much light (30 ms at 3.6x: a white frame,
+# where 1 ms at 1x is right), and with the night tuning's long exposures it
+# barely moves in the 1.5 s it gets (2026-12-11: the sunrise went white from
+# 07:00). So a probe instead: a 320x240 raw YUV frame at a known exposure, in
+# the stills' own sensor mode (the same sensitivity), whose mean brightness
+# says how far off the exposure is. ~2 s a probe on the Zero.
+PROBE_SIZE = (320, 240)
+PROBE_ARGS = ["-n", "--immediate", "--mode", "2592:1944:10:P", "--width", str(PROBE_SIZE[0]),
+              "--height", str(PROBE_SIZE[1]), "-e", "yuv420", "--awb", "daylight", *TUNING]
+TARGET_Y = 100  # the 0 EV frame's mean brightness, of 255: keeps the sky's colour off the ceiling
+TOLERANCE = 0.15  # within 15% of it is close enough
+MAX_PROBES = 4
+GAMMA = 2.2  # brightness ~ light ** (1 / GAMMA), past the ISP's tone curve (measured: ~1.9-2.2)
+FIRST_GUESS = 10_000.0  # light (shutter us x gain) when there's no recent exposure to start from
+REMEMBER = 30 * 60  # seconds a meter reading stays the next one's first guess
+# A longer shutter beats more gain (less grain), up to 0.5 s: a long still
+# takes many times its shutter on the Zero (the sensor settles over a few
+# frames), and a dark bracket of five plus the probes must fit in a minute.
+MAX_SHUTTER_US = 500_000
 GAIN_RANGE = (1.0, 16.0)
+LIGHT_RANGE = (100.0, MAX_SHUTTER_US * GAIN_RANGE[1])
 
 
 class Shutter:
@@ -77,6 +89,7 @@ class Shutter:
         self.hold_until: float | None = None
         self.lock = threading.Lock()  # one bracket at a time
         self.state = threading.Lock()
+        self.last_light: tuple[float, float] | None = None  # (when, light) of the last meter reading
 
     def systemctl(self, verb: str) -> None:
         subprocess.run([*SYSTEMCTL, verb, STREAM_UNIT], check=True, timeout=60)
@@ -113,34 +126,76 @@ class Shutter:
         if expired and not self.lock.locked():
             self.release()
 
+    def probe(self, light: float, path: Path) -> float:
+        """The mean brightness (0-255) of a small frame at this much light."""
+        shutter_us, gain = bracket((light, 1.0), 0)
+        subprocess.run([*RPICAM, *PROBE_ARGS, "--shutter", str(shutter_us), "--gain", f"{gain:.2f}",
+                        "-o", str(path)], check=True, timeout=60, capture_output=True)
+        try:
+            return mean_luma(path.read_bytes(), *PROBE_SIZE)
+        finally:
+            path.unlink(missing_ok=True)
+
+    def meter(self, scratch: Path) -> dict[str, float]:
+        """The light (shutter us x gain) for a 0 EV frame near TARGET_Y.
+
+        Starts from the last reading when it's recent (a window's light moves
+        a little a minute, so one probe usually does), and corrects by the
+        brightness each probe measures. Out of probes, it keeps the last
+        correction: better than the last probe it already knows is off.
+        """
+        now = time.time()
+        recent = self.last_light is not None and now - self.last_light[0] < REMEMBER
+        light = self.last_light[1] if recent else FIRST_GUESS
+        mean, probes = 0.0, 0
+        while probes < MAX_PROBES:
+            mean = self.probe(light, scratch)
+            probes += 1
+            if abs(mean - TARGET_Y) <= TARGET_Y * TOLERANCE:
+                break
+            corrected = correct(light, mean)
+            if corrected == light:  # at a limit: as near as this camera goes
+                break
+            light = corrected
+        self.last_light = (now, light)
+        return {"light": light, "mean_y": round(mean, 1), "probes": probes}
+
     def shoot(self, evs: list[float]) -> dict[str, object]:
-        """The first 0 EV is metered; every other exposure is set from it."""
+        """A metered bracket: every exposure set by hand from the meter's light."""
         name = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         folder = SHOTS / name
         folder.mkdir(parents=True, exist_ok=True)
         files = [f"{i}-ev{ev:+g}.jpg" for i, ev in enumerate(evs)]
-        metered = evs.index(0.0)
-        out = subprocess.run([*RPICAM, *STILL_ARGS, *METER_ARGS, "-o", str(folder / files[metered])],
-                             check=True, timeout=60, capture_output=True, text=True)
-        exposure = metered_exposure(out.stdout)
-        for i, ev in enumerate(evs):
-            if i == metered:
-                continue
-            shutter_us, gain = bracket(exposure, ev)
-            subprocess.run([*RPICAM, *STILL_ARGS, "--immediate", "--shutter", str(shutter_us),
-                            "--gain", f"{gain:.2f}", "-o", str(folder / files[i])],
-                           check=True, timeout=60, capture_output=True)
+        reading = self.meter(folder / "probe.yuv")
+        for file, ev in zip(files, evs):
+            shutter_us, gain = bracket((reading["light"], 1.0), ev)
+            subprocess.run([*RPICAM, *STILL_ARGS, "--shutter", str(shutter_us), "--gain", f"{gain:.2f}",
+                            "-o", str(folder / file)], check=True, timeout=60, capture_output=True)
+        shutter_us, gain = bracket((reading["light"], 1.0), 0)
         return {"shot": name, "files": files,
-                "metered": {"shutter_us": round(exposure[0]), "gain": round(exposure[1], 2)}}
+                "metered": {"shutter_us": shutter_us, "gain": round(gain, 2),
+                            "mean_y": reading["mean_y"], "probes": reading["probes"]}}
 
     def shots(self) -> list[str]:
         return sorted(p.name for p in SHOTS.iterdir() if p.is_dir()) if SHOTS.is_dir() else []
 
 
-def metered_exposure(stdout: str) -> tuple[float, float]:
-    """(shutter in us, total gain) from rpicam-still's JSON metadata."""
-    meta = json.loads(stdout[stdout.index("{"):stdout.rindex("}") + 1])
-    return float(meta["ExposureTime"]), float(meta["AnalogueGain"]) * float(meta.get("DigitalGain", 1.0))
+def mean_luma(yuv: bytes, width: int, height: int) -> float:
+    """The mean of a YUV420 frame's Y plane (its first width x height bytes)."""
+    luma = yuv[:width * height]
+    if len(luma) < width * height:
+        raise ValueError(f"probe frame is {len(yuv)} bytes, short of {width}x{height}")
+    return sum(luma) / len(luma)
+
+
+def correct(light: float, mean: float) -> float:
+    """The light that should bring a frame of this mean brightness to
+    TARGET_Y: at most 16x either way a step (a clipped or black frame says
+    only which way), within LIGHT_RANGE."""
+    factor = (TARGET_Y / max(mean, 1.0)) ** GAMMA
+    factor = min(max(factor, 1 / 16), 16)
+    low, high = LIGHT_RANGE
+    return min(max(light * factor, low), high)
 
 
 def bracket(metered: tuple[float, float], ev: float) -> tuple[int, float]:
@@ -160,12 +215,10 @@ def iso(ts: float) -> str:
 
 
 def parse_evs(raw: str) -> list[float]:
-    """'-2,0,2' -> [-2.0, 0.0, 2.0]; ValueError when out of range, empty, or
-    without a 0 (the metered shot the others are set from)."""
+    """'-2,0,2' -> [-2.0, 0.0, 2.0]; ValueError when out of range or empty."""
     # Tenths of a stop at most, so a file name never needs an exponent.
     evs = [round(float(v), 1) for v in raw.split(",") if v.strip()]
-    if (not evs or len(evs) > 5 or 0.0 not in evs
-            or not all(EV_RANGE[0] <= ev <= EV_RANGE[1] for ev in evs)):
+    if not evs or len(evs) > 5 or not all(EV_RANGE[0] <= ev <= EV_RANGE[1] for ev in evs):
         raise ValueError(raw)
     return evs
 
