@@ -173,24 +173,25 @@ volume_set=~/.local/state/brick-retro/volume-set
 if [ ! -f "$volume_set" ]; then
     wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.15 && mkdir -p "$(dirname "$volume_set")" && touch "$volume_set"
 fi
-# The key brick-roms copies ROMs and BIOS files with. brick2000 must let it
-# read only /extra/games.
+# The key brick-roms copies ROMs and BIOS files with. bricktop must let it
+# read only /srv/extra/games.
 [ -f ~/.ssh/brick-roms ] || ssh-keygen -q -t ed25519 -N '' -C brick9000-roms -f ~/.ssh/brick-roms
 roms_host=$(sed -n 's/^BRICK_ROMS_SOURCE=.*@//p' ~/.config/brick-retro/env | tail -n 1)
-roms_host=${roms_host:-brick2000}
+roms_host=${roms_host:-10.77.0.23}  # bricktop, over the cable
 ssh-keygen -F "$roms_host" >/dev/null || ssh-keyscan -t ed25519 "$roms_host" >>~/.ssh/known_hosts 2>/dev/null
 # Listing BIOS/ also catches the older line, which only allowed roms/.
 if ! rsync --list-only -e "ssh -i $HOME/.ssh/brick-roms -o BatchMode=yes" "zaphod@$roms_host:BIOS/" >/dev/null 2>&1; then
     echo "On $roms_host, put this line in ~/.ssh/authorized_keys (replacing any brick9000-roms line), then run: systemctl --user start brick-roms"
-    echo "  command=\"rrsync -ro /extra/games\",restrict $(cat ~/.ssh/brick-roms.pub)"
+    echo "  command=\"rrsync -ro /srv/extra/games\",restrict $(cat ~/.ssh/brick-roms.pub)"
 fi
 
 # Movies and shows (brick-videos, brick_retro/videos.py): presto's picks for
-# brick9000 play off brick2000's movies share, mounted read-only on first use.
+# brick9000 play off the movies share (Samba on the cluster, 192.168.1.225),
+# mounted read-only on first use.
 # nofail and the automount's timeout: the board never waits on the share.
 dpkg -s cifs-utils >/dev/null 2>&1 || sudo apt-get install -y cifs-utils
 movies_share=$(sed -n 's/^BRICK_MOVIES_SHARE=//p' ~/.config/brick-retro/env | tail -n 1)
-movies_share=${movies_share:-//brick2000/movies}
+movies_share=${movies_share:-//192.168.1.225/movies}
 movies_cred=/etc/brick-media-shares/media.cred
 movies_line="$movies_share /mnt/brick/movies cifs ro,credentials=$movies_cred,uid=$(id -u),gid=$(id -g),file_mode=0444,dir_mode=0555,vers=3.1.1,iocharset=utf8,noauto,x-systemd.automount,x-systemd.idle-timeout=10min,x-systemd.mount-timeout=15s,_netdev,nofail 0 0"
 sudo mkdir -p /mnt/brick/movies

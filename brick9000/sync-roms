@@ -1,22 +1,23 @@
 #!/bin/sh
 # Copy the ROMs (and RetroPie's old .srm saves beside them) and the BIOS files
-# the cores use from brick2000's /extra/games, then rewrite RetroArch's
+# the cores use from bricktop's /srv/extra/games, then rewrite RetroArch's
 # playlists. Run daily by brick-roms.timer, or now with:
 # systemctl --user start brick-roms.service
 #
-# brick2000 only lets this key read /extra/games (rrsync -ro; install.sh
+# bricktop only lets this key read /srv/extra/games (rrsync -ro; install.sh
 # prints the authorized_keys line). A local copy keeps games playable when
-# brick2000 or the cluster is down.
+# bricktop or the cluster is down. Until 2026-12-10 the ROMs were on
+# brick2000's USB drive.
 # -f: the --include patterns below are for rsync, never the shell's globs.
 set -euf
-src=${BRICK_ROMS_SOURCE:-zaphod@brick2000}
+src=${BRICK_ROMS_SOURCE:-zaphod@10.77.0.23}  # bricktop, over the cable
 dest=${BRICK_RETRO_ROM_DIR:-$HOME/games/roms}
 system_dir=${BRICK_RETRO_SYSTEM_DIR:-$HOME/games/system}
 ssh="ssh -i $HOME/.ssh/brick-roms -o BatchMode=yes"
-# Capped: brick2000 serves Prometheus and every volume over the same Wi-Fi.
-# Uncapped (about 7 MB/s), the first PS1 copy timed out brick-status's
-# Prometheus queries and API requests to brick420 (2026-10-13).
-bwlimit=${BRICK_ROMS_BWLIMIT:-2m}
+# Capped at 2m while the source was brick2000 on Wi-Fi: uncapped (about
+# 7 MB/s), the first PS1 copy timed out brick-status's Prometheus queries
+# (2026-10-13). bricktop is on the same gigabit cable as brick9000.
+bwlimit=${BRICK_ROMS_BWLIMIT:-20m}
 
 # --include=*.[nN][eE][sS] for each extension given (none has a space).
 includes() {
@@ -27,13 +28,13 @@ includes() {
     }'
 }
 
-# brick2000's /extra is a USB drive mounted nofail: when it's away,
-# /extra/games is missing (rrsync refuses) or a bare folder, and --delete
-# below would empty the local copy (2026-12-07). Copy nothing unless
-# brick2000's roms folder has its NES games; fail, so systemd retries.
+# /srv/extra/games is a bind mount of bricktop's ssd2: when ssd2 is away
+# it's an empty folder, and --delete below would empty the local copy (as
+# brick2000's USB drive did, 2026-12-07). Copy nothing unless the source's
+# roms folder has its NES games; fail, so systemd retries.
 nes=$(rsync --list-only -r -e "$ssh" "$src:roms/nes/" 2>/dev/null | grep -ci '[.]nes$' || true)
 if [ "${nes:-0}" -lt 100 ]; then
-    echo "sync-roms: brick2000's roms/nes has ${nes:-0} games (its /extra drive away?); copying nothing" >&2
+    echo "sync-roms: $src's roms/nes has ${nes:-0} games (its disk away?); copying nothing" >&2
     exit 1
 fi
 
@@ -45,10 +46,10 @@ sync() {
     system=$1
     shift
     mkdir -p "$dest/$system"
-    # psx/PS1 on brick2000 is a second copy of the .chd games beside it.
+    # psx/PS1 on the source is a second copy of the .chd games beside it.
     # psx/psp-eboots (brick_retro's links to the PS1 games converted for the
-    # PSP) and psx/unpacked (games unpacked by hand from brick2000's .ecm and
-    # .7z files) aren't on brick2000: --delete leaves them alone.
+    # PSP) and psx/unpacked (games unpacked by hand from the source's .ecm and
+    # .7z files) aren't on the source: --delete leaves them alone.
     rsync -rt --delete --prune-empty-dirs --bwlimit="$bwlimit" -e "$ssh" \
         --filter='P /psp-eboots/' --filter='P /unpacked/' \
         --exclude=/PS1/ --include='*/' $(includes "$@" srm) --exclude='*' \
@@ -67,7 +68,7 @@ sync sega32x 32x bin
 # Arcade zips; brick-retro lists only those FinalBurn Neo knows.
 sync neogeo zip
 sync dos zip
-# BIOS files: PlayStation, Sega CD, PC Engine CD and Neo Geo (needed; brick2000 has no
+# BIOS files: PlayStation, Sega CD, PC Engine CD and Neo Geo (needed; the source has no
 # Neo Geo one FinalBurn Neo accepts yet), Game Boy family, Sega and Game Gear (optional,
 # used when a core's option asks for them). -d: this folder's files, not its subfolders
 # (without it rsync skips the folder altogether).
@@ -87,7 +88,7 @@ rsync -dt -e "$ssh" --include=dc_boot.bin --include=dc_flash.bin --exclude='*' \
 # The cartridge games are small; list them now rather than after the CD
 # images, whose first copy takes hours.
 playlists
-# CD images; .ecm and .7z need unpacking first, so they stay on brick2000.
+# CD images; .ecm and .7z need unpacking first, so they stay on the source.
 sync psx chd cue ccd img sub bin pbp
 sync segacd chd cue bin
 playlists
@@ -95,7 +96,7 @@ sync Dreamcast chd cue gdi bin raw
 playlists
 sync psp iso cso
 # The PlayStation games converted for the PSP (an EBOOT.PBP in a folder each,
-# in brick2000's psp folder): mirrored as they are, then linked into the psx
+# in the source's psp folder): mirrored as they are, then linked into the psx
 # list under their titles by the playlists step (brick_retro/games.py).
 mkdir -p "$HOME/games/eboots"
 rsync -rt --delete --prune-empty-dirs --bwlimit="$bwlimit" -e "$ssh" \

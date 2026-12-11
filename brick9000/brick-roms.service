@@ -1,8 +1,8 @@
 # systemd user unit: installed to ~/.config/systemd/user/ by install.sh.
 [Unit]
-Description=Copy ROMs and BIOS files from brick2000 and rewrite the playlists
+Description=Copy ROMs and BIOS files from bricktop and rewrite the playlists
 After=network-online.target
-# A failed copy (brick2000 or its /extra drive away) is tried again every
+# A failed copy (bricktop or its ssd2 away) is tried again every
 # 30 minutes, up to 6 times, instead of waiting a day for the timer.
 StartLimitIntervalSec=4h
 StartLimitBurst=7
