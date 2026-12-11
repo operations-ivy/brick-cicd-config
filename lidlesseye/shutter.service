@@ -1,0 +1,31 @@
+# lidlesseye's shutter (shutter.py): full-resolution stills for the sunrise and
+# sunset photographer, installed by install.sh.
+[Unit]
+Description=Shutter: lidlesseye's stills for the photographer
+Wants=network-online.target
+After=network-online.target mediamtx.service
+
+[Service]
+User=shutter
+Group=shutter
+# The camera and the ISP.
+SupplementaryGroups=video
+# The shots wait here until the photographer downloads them.
+StateDirectory=shutter
+Environment=SHUTTER_DIR=/var/lib/shutter
+ExecStart=/usr/bin/python3 /usr/local/lib/shutter/shutter.py
+Restart=always
+RestartSec=5
+
+# No NoNewPrivileges: stopping and starting MediaMTX goes through sudo
+# (sudoers.d/shutter allows only those two commands).
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
