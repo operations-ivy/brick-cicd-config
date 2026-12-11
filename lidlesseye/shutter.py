@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
 PORT = int(os.environ.get("SHUTTER_PORT", "8090"))
@@ -80,6 +81,14 @@ REMEMBER = 30 * 60  # seconds a meter reading stays the next one's first guess
 MAX_SHUTTER_US = 500_000
 GAIN_RANGE = (1.0, 16.0)
 LIGHT_RANGE = (100.0, MAX_SHUTTER_US * GAIN_RANGE[1])
+MAX_STEP = 16  # the most a probe's correction moves the light, either way
+
+
+class Reading(NamedTuple):
+    """The meter's answer: the light (shutter us x gain) for 0 EV, and how it got there."""
+    light: float
+    mean_y: float
+    probes: int
 
 
 class Shutter:
@@ -128,15 +137,15 @@ class Shutter:
 
     def probe(self, light: float, path: Path) -> float:
         """The mean brightness (0-255) of a small frame at this much light."""
-        shutter_us, gain = bracket((light, 1.0), 0)
-        subprocess.run([*RPICAM, *PROBE_ARGS, "--shutter", str(shutter_us), "--gain", f"{gain:.2f}",
-                        "-o", str(path)], check=True, timeout=60, capture_output=True)
+        shutter_us, gain = bracket(light, 0)
         try:
+            subprocess.run([*RPICAM, *PROBE_ARGS, "--shutter", str(shutter_us), "--gain", f"{gain:.2f}",
+                            "-o", str(path)], check=True, timeout=60, capture_output=True)
             return mean_luma(path.read_bytes(), *PROBE_SIZE)
         finally:
             path.unlink(missing_ok=True)
 
-    def meter(self, scratch: Path) -> dict[str, float]:
+    def meter(self, scratch: Path) -> Reading:
         """The light (shutter us x gain) for a 0 EV frame near TARGET_Y.
 
         Starts from the last reading when it's recent (a window's light moves
@@ -147,10 +156,8 @@ class Shutter:
         now = time.time()
         recent = self.last_light is not None and now - self.last_light[0] < REMEMBER
         light = self.last_light[1] if recent else FIRST_GUESS
-        mean, probes = 0.0, 0
-        while probes < MAX_PROBES:
+        for probes in range(1, MAX_PROBES + 1):
             mean = self.probe(light, scratch)
-            probes += 1
             if abs(mean - TARGET_Y) <= TARGET_Y * TOLERANCE:
                 break
             corrected = correct(light, mean)
@@ -158,7 +165,7 @@ class Shutter:
                 break
             light = corrected
         self.last_light = (now, light)
-        return {"light": light, "mean_y": round(mean, 1), "probes": probes}
+        return Reading(light, round(mean, 1), probes)
 
     def shoot(self, evs: list[float]) -> dict[str, object]:
         """A metered bracket: every exposure set by hand from the meter's light."""
@@ -168,13 +175,13 @@ class Shutter:
         files = [f"{i}-ev{ev:+g}.jpg" for i, ev in enumerate(evs)]
         reading = self.meter(folder / "probe.yuv")
         for file, ev in zip(files, evs):
-            shutter_us, gain = bracket((reading["light"], 1.0), ev)
+            shutter_us, gain = bracket(reading.light, ev)
             subprocess.run([*RPICAM, *STILL_ARGS, "--shutter", str(shutter_us), "--gain", f"{gain:.2f}",
                             "-o", str(folder / file)], check=True, timeout=60, capture_output=True)
-        shutter_us, gain = bracket((reading["light"], 1.0), 0)
+        shutter_us, gain = bracket(reading.light, 0)  # what 0 EV is, for the record
         return {"shot": name, "files": files,
                 "metered": {"shutter_us": shutter_us, "gain": round(gain, 2),
-                            "mean_y": reading["mean_y"], "probes": reading["probes"]}}
+                            "mean_y": reading.mean_y, "probes": reading.probes}}
 
     def shots(self) -> list[str]:
         return sorted(p.name for p in SHOTS.iterdir() if p.is_dir()) if SHOTS.is_dir() else []
@@ -188,26 +195,25 @@ def mean_luma(yuv: bytes, width: int, height: int) -> float:
     return sum(luma) / len(luma)
 
 
+def clamp(value: float, low: float, high: float) -> float:
+    return min(max(value, low), high)
+
+
 def correct(light: float, mean: float) -> float:
     """The light that should bring a frame of this mean brightness to
-    TARGET_Y: at most 16x either way a step (a clipped or black frame says
-    only which way), within LIGHT_RANGE."""
-    factor = (TARGET_Y / max(mean, 1.0)) ** GAMMA
-    factor = min(max(factor, 1 / 16), 16)
-    low, high = LIGHT_RANGE
-    return min(max(light * factor, low), high)
+    TARGET_Y: at most MAX_STEP either way a step (a clipped or black frame
+    says only which way), within LIGHT_RANGE."""
+    factor = clamp((TARGET_Y / max(mean, 1.0)) ** GAMMA, 1 / MAX_STEP, MAX_STEP)
+    return clamp(light * factor, *LIGHT_RANGE)
 
 
-def bracket(metered: tuple[float, float], ev: float) -> tuple[int, float]:
-    """The shutter (us) and gain for `ev` stops from the metered exposure:
-    the light it needs goes to the shutter first, up to MAX_SHUTTER_US, then
-    to the gain."""
-    shutter, gain = metered
-    light = shutter * gain * 2 ** ev
+def bracket(light: float, ev: float) -> tuple[int, float]:
+    """The shutter (us) and gain for `ev` stops from `light` (shutter us x
+    gain): the shutter takes it first, up to MAX_SHUTTER_US, then the gain."""
+    light *= 2 ** ev
     low, high = GAIN_RANGE
-    new_shutter = min(light / low, MAX_SHUTTER_US)
-    new_gain = min(max(light / new_shutter, low), high)
-    return max(round(new_shutter), 100), new_gain
+    shutter = min(light / low, MAX_SHUTTER_US)
+    return max(round(shutter), 100), clamp(light / shutter, low, high)
 
 
 def iso(ts: float) -> str:

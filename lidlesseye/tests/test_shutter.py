@@ -29,8 +29,10 @@ esac
 FAKE_RPICAM = f"""#!{sys.executable}
 # rpicam-still ... -o FILE: logs the call and writes the file: a tiny JPEG
 # stand-in, or for a YUV probe a frame whose brightness follows the light the
-# way the real camera's does: 100 (the meter's target) at SCENE_LIGHT, the
-# light the scene needs (shutter us x gain), clipped at 255.
+# way the real camera's does: 100 at SCENE_LIGHT, the light the scene needs
+# (shutter us x gain), clipped at 255. Its curve is written out here on
+# purpose, not taken from shutter.py: the meter must cope with the camera,
+# not with its own model of it.
 import os, sys
 args = sys.argv[1:]
 with open(os.path.join(os.environ["STATE_DIR"], "rpicam.log"), "a") as log:
@@ -183,28 +185,29 @@ class ShutterTest(unittest.TestCase):
         for scene in (1_000, 2_000, 60_000, 1_500_000):
             with self.subTest(scene=scene):
                 reading, _ = self.meter_in(scene)
-                self.assertLessEqual(reading["probes"], self.mod.MAX_PROBES)
-                self.assertLessEqual(abs(reading["mean_y"] - 100), 15)
-                self.assertAlmostEqual(reading["light"] / scene, 1, delta=0.4)
+                self.assertLessEqual(reading.probes, self.mod.MAX_PROBES)
+                self.assertLessEqual(abs(reading.mean_y - 100), 15)
+                self.assertAlmostEqual(reading.light / scene, 1, delta=0.4)
 
     def test_the_meter_starts_from_the_last_reading(self):
         # A minute later the light has hardly moved: one probe.
         reading, shutter = self.meter_in(2_100, last=(time.time() - 60, 2_000.0))
-        self.assertEqual(reading["probes"], 1)
+        self.assertEqual(reading.probes, 1)
         self.assertEqual(shutter.last_light[1], 2_000.0)
         # An old reading (yesterday's) isn't a guess worth starting from.
         reading, _ = self.meter_in(2_100, last=(time.time() - 86_400, 1_000_000.0))
-        self.assertGreater(reading["probes"], 1)
+        self.assertGreater(reading.probes, 1)
 
     def test_the_meter_stops_at_the_cameras_limits(self):
-        # Darker than 0.5 s at 16x can reach: the most light there is, no more probes.
-        reading, _ = self.meter_in(1e9)
-        self.assertEqual(reading["light"], self.mod.LIGHT_RANGE[1])
-        self.assertLess(reading["probes"], self.mod.MAX_PROBES + 1)
+        # Darker than 0.5 s at 16x can reach: from the last reading (already
+        # at the most light there is), one probe and it stops.
+        top = self.mod.LIGHT_RANGE[1]
+        reading, _ = self.meter_in(1e9, last=(time.time() - 60, top))
+        self.assertEqual((reading.light, reading.probes), (top, 1))
 
     def test_correct(self):
-        # Too bright (clipped) or too dark: at most 16x a step.
-        self.assertEqual(self.mod.correct(10_000, 255), 10_000 * max((100 / 255) ** 2.2, 1 / 16))
+        # Too bright: less light, but never past 16x a step; black: exactly 16x more.
+        self.assertTrue(10_000 / 16 <= self.mod.correct(10_000, 255) < self.mod.correct(10_000, 150) < 10_000)
         self.assertEqual(self.mod.correct(10_000, 0), 160_000)
         self.assertEqual(self.mod.correct(10_000, 100), 10_000)
         self.assertEqual(self.mod.correct(150, 255), 100)  # never under the floor
@@ -215,7 +218,7 @@ class ShutterTest(unittest.TestCase):
             self.mod.mean_luma(b"\x00", 2, 2)
 
     def test_the_bracket_prefers_a_longer_shutter_to_more_gain(self):
-        dusk = (133_164 * 8.0, 1.0)  # a meter reading: the light, at gain 1
+        dusk = 133_164 * 8.0  # a meter reading: shutter us x gain
         # +2 at dusk: 4x the light, the shutter capped at 0.5 s, the rest gain.
         shutter, gain = self.mod.bracket(dusk, 2)
         self.assertEqual(shutter, 500_000)
@@ -223,10 +226,10 @@ class ShutterTest(unittest.TestCase):
         # 0: the same light, the shutter at its cap, the rest gain.
         self.assertEqual(self.mod.bracket(dusk, 0), (500_000, 133_164 * 8 / 500_000))
         # Daylight (2 ms at 1x): -2 is a quarter of the shutter, gain 1.
-        self.assertEqual(self.mod.bracket((2000, 1.0), -2), (500, 1.0))
+        self.assertEqual(self.mod.bracket(2000, -2), (500, 1.0))
         # Never past the gain's ceiling, never under 100 us.
-        self.assertEqual(self.mod.bracket((500_000, 16.0), 4)[1], 16.0)
-        self.assertEqual(self.mod.bracket((100, 1.0), -4)[0], 100)
+        self.assertEqual(self.mod.bracket(500_000 * 16.0, 4)[1], 16.0)
+        self.assertEqual(self.mod.bracket(100, -4)[0], 100)
 
     def test_parse_evs(self):
         self.assertEqual(self.mod.parse_evs("-2,0,2"), [-2.0, 0.0, 2.0])
