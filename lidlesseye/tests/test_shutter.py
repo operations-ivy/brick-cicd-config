@@ -27,9 +27,14 @@ esac
 """
 
 FAKE_RPICAM = """#!/bin/sh
-# rpicam-still ... -o FILE: logs the call and writes a tiny file.
+# rpicam-still ... -o FILE: logs the call, writes a tiny file, and prints
+# metadata when asked (the dark: auto-exposure at its 133 ms, 8x ceiling).
 echo "$*" >> "$STATE_DIR/rpicam.log"
 [ -n "$FAIL" ] && exit 1
+case "$*" in *"--metadata -"*)
+    echo "Still capture image received"
+    echo '{"ExposureTime": 133164, "AnalogueGain": 8.0, "DigitalGain": 1.0}' ;;
+esac
 while [ $# -gt 0 ]; do
     if [ "$1" = -o ]; then printf 'jpeg' > "$2"; fi
     shift
@@ -92,9 +97,14 @@ class ShutterTest(unittest.TestCase):
         self.assertEqual(shot["files"], ["0-ev-2.jpg", "1-ev+0.jpg", "2-ev+2.jpg", "3-ev+0.jpg", "4-ev+0.jpg"])
         rpicam = (self.tmp / "rpicam.log").read_text().splitlines()
         self.assertEqual(len(rpicam), 5)
-        self.assertIn("--awb daylight", rpicam[0])  # sunsets keep their colour
-        self.assertIn("--width 2592 --height 1944", rpicam[0])  # the full sensor
-        self.assertIn("--ev -2", rpicam[0])
+        # The first 0 EV is metered first; the rest are set by hand from it.
+        self.assertIn("--metadata -", rpicam[0])
+        self.assertIn("1-ev+0.jpg", rpicam[0])
+        self.assertTrue(all("--shutter" in line for line in rpicam[1:]))
+        self.assertEqual(shot["metered"], {"shutter_us": 133164, "gain": 8.0})
+        for line in rpicam:
+            self.assertIn("--awb daylight", line)  # sunsets keep their colour
+            self.assertIn("--width 2592 --height 1944", line)  # the full sensor
 
         self.assertEqual(self.call("GET", "/status")[1]["shots"], [shot["shot"]])
         status, data = self.call("GET", f"/shots/{shot['shot']}/1-ev+0.jpg")
@@ -122,7 +132,7 @@ class ShutterTest(unittest.TestCase):
 
     def test_bad_exposures_are_refused(self):
         self.call("POST", "/hold")
-        for ev in ("", "9", "a,b", "-1,0,1,2,3,4"):
+        for ev in ("", "9", "a,b", "-1,0,1,2,3,4", "-2,2"):
             with self.subTest(ev=ev):
                 self.assertEqual(self.call("POST", f"/shoot?ev={ev}")[0], 400)
 
@@ -147,10 +157,26 @@ class ShutterTest(unittest.TestCase):
                 request.client_address = (host, 1234)
                 self.assertIs(request.allowed(), allowed)
 
+    def test_the_bracket_prefers_a_longer_shutter_to_more_gain(self):
+        dark = (133_164, 8.0)  # auto-exposure's ceiling
+        # +2 in the dark: 4x the light, the shutter capped at 1 s, the rest gain.
+        shutter, gain = self.mod.bracket(dark, 2)
+        self.assertEqual(shutter, 1_000_000)
+        self.assertAlmostEqual(gain, 133_164 * 8 * 4 / 1_000_000, places=3)
+        # 0 by hand: the same light, but on the shutter, at gain 1.
+        self.assertEqual(self.mod.bracket(dark, 0), (1_000_000, 133_164 * 8 / 1_000_000))
+        # Daylight (2 ms at 1x): -2 is a quarter of the shutter, gain 1.
+        self.assertEqual(self.mod.bracket((2000, 1.0), -2), (500, 1.0))
+        # Never past the gain's ceiling, never under 100 us.
+        self.assertEqual(self.mod.bracket((1_000_000, 16.0), 4)[1], 16.0)
+        self.assertEqual(self.mod.bracket((100, 1.0), -4)[0], 100)
+
     def test_parse_evs(self):
         self.assertEqual(self.mod.parse_evs("-2,0,2"), [-2.0, 0.0, 2.0])
-        self.assertEqual(self.mod.parse_evs("0.5"), [0.5])
+        self.assertEqual(self.mod.parse_evs("0,0.5"), [0.0, 0.5])
         self.assertEqual(self.mod.parse_evs("0.00001"), [0.0])  # never an exponent in a name
+        with self.assertRaises(ValueError):
+            self.mod.parse_evs("0.5")  # nothing to meter from
 
 
 if __name__ == "__main__":

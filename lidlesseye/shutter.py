@@ -57,9 +57,17 @@ FILE_NAME = re.compile(r"^\d-ev[+-]\d+(\.\d+)?\.jpg$")
 # view's `custom` exposure mode (ov5647-night.json: up to 200 ms and 16x
 # gain) keeps twilight shots from going to all gain and grain. -t gives
 # auto-exposure time to settle at each exposure value.
-STILL_ARGS = ["-n", "-t", "1500", "--width", "2592", "--height", "1944",
-              "-q", "95", "--awb", "daylight", "--denoise", "cdn_hq",
-              "--tuning-file", "/etc/mediamtx/ov5647-night.json", "--exposure", "custom"]
+STILL_ARGS = ["-n", "--width", "2592", "--height", "1944", "-q", "95",
+              "--awb", "daylight", "--denoise", "cdn_hq",
+              "--tuning-file", "/etc/mediamtx/ov5647-night.json"]
+METER_ARGS = ["-t", "1500", "--exposure", "custom", "--metadata", "-", "--metadata-format", "json"]
+# The bracket is set by hand from the metered exposure: auto-exposure's own
+# --ev does nothing once it's at its ceiling (133 ms at 8x in the dark: every
+# shot the same, 2026-12-10). A longer shutter beats more gain (less grain),
+# up to 1 s: a 1 s still takes ~13 s on the Zero (the sensor settles over a
+# few frames), so a dark bracket still fits in a minute. Gain 1-16.
+MAX_SHUTTER_US = 1_000_000
+GAIN_RANGE = (1.0, 16.0)
 
 
 class Shutter:
@@ -106,19 +114,45 @@ class Shutter:
             self.release()
 
     def shoot(self, evs: list[float]) -> dict[str, object]:
+        """The first 0 EV is metered; every other exposure is set from it."""
         name = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         folder = SHOTS / name
         folder.mkdir(parents=True, exist_ok=True)
-        files = []
+        files = [f"{i}-ev{ev:+g}.jpg" for i, ev in enumerate(evs)]
+        metered = evs.index(0.0)
+        out = subprocess.run([*RPICAM, *STILL_ARGS, *METER_ARGS, "-o", str(folder / files[metered])],
+                             check=True, timeout=60, capture_output=True, text=True)
+        exposure = metered_exposure(out.stdout)
         for i, ev in enumerate(evs):
-            file = f"{i}-ev{ev:+g}.jpg"
-            subprocess.run([*RPICAM, *STILL_ARGS, "--ev", f"{ev:g}", "-o", str(folder / file)],
+            if i == metered:
+                continue
+            shutter_us, gain = bracket(exposure, ev)
+            subprocess.run([*RPICAM, *STILL_ARGS, "--immediate", "--shutter", str(shutter_us),
+                            "--gain", f"{gain:.2f}", "-o", str(folder / files[i])],
                            check=True, timeout=60, capture_output=True)
-            files.append(file)
-        return {"shot": name, "files": files}
+        return {"shot": name, "files": files,
+                "metered": {"shutter_us": round(exposure[0]), "gain": round(exposure[1], 2)}}
 
     def shots(self) -> list[str]:
         return sorted(p.name for p in SHOTS.iterdir() if p.is_dir()) if SHOTS.is_dir() else []
+
+
+def metered_exposure(stdout: str) -> tuple[float, float]:
+    """(shutter in us, total gain) from rpicam-still's JSON metadata."""
+    meta = json.loads(stdout[stdout.index("{"):stdout.rindex("}") + 1])
+    return float(meta["ExposureTime"]), float(meta["AnalogueGain"]) * float(meta.get("DigitalGain", 1.0))
+
+
+def bracket(metered: tuple[float, float], ev: float) -> tuple[int, float]:
+    """The shutter (us) and gain for `ev` stops from the metered exposure:
+    the light it needs goes to the shutter first, up to MAX_SHUTTER_US, then
+    to the gain."""
+    shutter, gain = metered
+    light = shutter * gain * 2 ** ev
+    low, high = GAIN_RANGE
+    new_shutter = min(light / low, MAX_SHUTTER_US)
+    new_gain = min(max(light / new_shutter, low), high)
+    return max(round(new_shutter), 100), new_gain
 
 
 def iso(ts: float) -> str:
@@ -126,10 +160,12 @@ def iso(ts: float) -> str:
 
 
 def parse_evs(raw: str) -> list[float]:
-    """'-2,0,2' -> [-2.0, 0.0, 2.0]; ValueError when out of range or empty."""
+    """'-2,0,2' -> [-2.0, 0.0, 2.0]; ValueError when out of range, empty, or
+    without a 0 (the metered shot the others are set from)."""
     # Tenths of a stop at most, so a file name never needs an exponent.
     evs = [round(float(v), 1) for v in raw.split(",") if v.strip()]
-    if not evs or len(evs) > 5 or not all(EV_RANGE[0] <= ev <= EV_RANGE[1] for ev in evs):
+    if (not evs or len(evs) > 5 or 0.0 not in evs
+            or not all(EV_RANGE[0] <= ev <= EV_RANGE[1] for ev in evs)):
         raise ValueError(raw)
     return evs
 
