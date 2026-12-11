@@ -12,6 +12,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent.parent
 
@@ -38,35 +39,27 @@ done
 
 class ShutterTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for name, text in (("systemctl", FAKE_SYSTEMCTL), ("rpicam-still", FAKE_RPICAM)):
             path = self.tmp / name
             path.write_text(text)
             path.chmod(path.stat().st_mode | stat.S_IEXEC)
         (self.tmp / "unit").write_text("active\n")
-        self.env = {
+        self.enterContext(mock.patch.dict(os.environ, {
             "STATE_DIR": str(self.tmp),
             "SHUTTER_SYSTEMCTL": str(self.tmp / "systemctl"),
+            "SHUTTER_SYSTEMCTL_READ": str(self.tmp / "systemctl"),
             "SHUTTER_RPICAM": str(self.tmp / "rpicam-still"),
             "SHUTTER_DIR": str(self.tmp / "shots"),
-        }
-        self.saved = {k: os.environ.get(k) for k in self.env}
-        os.environ.update(self.env)
-        sys.path.insert(0, str(HERE))
+        }))
+        self.enterContext(mock.patch.object(sys, "path", [str(HERE), *sys.path]))
+        # The settings are read at import: reload under this test's.
         self.mod = importlib.reload(importlib.import_module("shutter"))
         self.server = self.mod.serve(port=0)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-    def tearDown(self):
-        self.server.shutdown()
-        self.server.server_close()
-        sys.path.remove(str(HERE))
-        for k, v in self.saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
 
     def call(self, method, path):
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method)
@@ -85,11 +78,11 @@ class ShutterTest(unittest.TestCase):
         # The live view owns the camera unless the photographer holds it.
         status, body = self.call("POST", "/shoot")
         self.assertEqual(status, 409)
+        self.assertIn("no hold", body["error"])
         self.assertFalse((self.tmp / "rpicam.log").exists())
 
     def test_a_window_holds_shoots_downloads_and_releases(self):
-        status, body = self.call("POST", "/hold?minutes=35")
-        self.assertEqual(status, 200)
+        self.assertEqual(self.call("POST", "/hold?minutes=35")[0], 200)
         self.assertEqual(self.systemctl_calls(), ["stop mediamtx.service"])
         self.assertFalse(self.call("GET", "/status")[1]["streaming"])
 
@@ -123,7 +116,7 @@ class ShutterTest(unittest.TestCase):
         self.assertIsNone(self.call("GET", "/status")[1]["hold_until"])
 
     def test_a_hold_is_capped_at_an_hour(self):
-        _, body = self.call("POST", "/hold?minutes=600")
+        self.call("POST", "/hold?minutes=600")
         shutter = self.server.RequestHandlerClass.shutter
         self.assertLessEqual(shutter.hold_until - time.time(), 3600)
 
@@ -135,12 +128,8 @@ class ShutterTest(unittest.TestCase):
 
     def test_a_camera_failure_is_an_error_not_a_crash(self):
         self.call("POST", "/hold")
-        os.environ["FAIL"] = "1"
-        try:
-            status, body = self.call("POST", "/shoot")
-        finally:
-            del os.environ["FAIL"]
-        self.assertEqual(status, 500)
+        with mock.patch.dict(os.environ, FAIL="1"):
+            self.assertEqual(self.call("POST", "/shoot")[0], 500)
         self.assertEqual(self.call("POST", "/shoot")[0], 200)  # the lock was let go
 
     def test_paths_stay_inside_the_shots(self):
@@ -149,9 +138,19 @@ class ShutterTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.call("GET", path)[0], 404)
 
+    def test_only_the_lan_and_the_cluster_get_in(self):
+        handler = self.server.RequestHandlerClass
+        for host, allowed in (("192.168.1.165", True), ("10.42.3.7", True), ("127.0.0.1", True),
+                              ("::ffff:192.168.1.20", True), ("192.168.2.5", False), ("8.8.8.8", False)):
+            with self.subTest(host=host):
+                request = handler.__new__(handler)
+                request.client_address = (host, 1234)
+                self.assertIs(request.allowed(), allowed)
+
     def test_parse_evs(self):
         self.assertEqual(self.mod.parse_evs("-2,0,2"), [-2.0, 0.0, 2.0])
         self.assertEqual(self.mod.parse_evs("0.5"), [0.5])
+        self.assertEqual(self.mod.parse_evs("0.00001"), [0.0])  # never an exponent in a name
 
 
 if __name__ == "__main__":

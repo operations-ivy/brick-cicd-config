@@ -40,6 +40,8 @@ SHOTS = Path(os.environ.get("SHUTTER_DIR", "/var/lib/shutter"))
 HOLD_MAX = 60 * 60  # seconds: one window is 30 minutes
 STREAM_UNIT = "mediamtx.service"
 SYSTEMCTL = os.environ.get("SHUTTER_SYSTEMCTL", "sudo -n /usr/bin/systemctl").split()
+# is-active needs no sudo.
+SYSTEMCTL_READ = os.environ.get("SHUTTER_SYSTEMCTL_READ", "/usr/bin/systemctl").split()
 RPICAM = os.environ.get("SHUTTER_RPICAM", "/usr/bin/rpicam-still").split()
 # The same networks MediaMTX lets read (mediamtx.yml): the LAN, the cluster's
 # pods, and the Pi itself.
@@ -72,8 +74,7 @@ class Shutter:
         subprocess.run([*SYSTEMCTL, verb, STREAM_UNIT], check=True, timeout=60)
 
     def streaming(self) -> bool:
-        cmd = [c for c in SYSTEMCTL if c not in ("sudo", "-n")]
-        return subprocess.run([*cmd, "is-active", "-q", STREAM_UNIT], timeout=30).returncode == 0
+        return subprocess.run([*SYSTEMCTL_READ, "is-active", "-q", STREAM_UNIT], timeout=30).returncode == 0
 
     def hold(self, minutes: float) -> float:
         until = time.time() + min(max(minutes, 1) * 60, HOLD_MAX)
@@ -87,9 +88,15 @@ class Shutter:
             self.hold_until = None
         self.systemctl("start")
 
-    def held(self) -> bool:
+    def active_hold(self) -> float | None:
+        """When the current hold ends, or None when there's none."""
         with self.state:
-            return self.hold_until is not None and self.hold_until > time.time()
+            if self.hold_until is not None and self.hold_until > time.time():
+                return self.hold_until
+            return None
+
+    def held(self) -> bool:
+        return self.active_hold() is not None
 
     def expire(self) -> None:
         """Lift a hold that ran out (called every few seconds)."""
@@ -98,7 +105,7 @@ class Shutter:
         if expired and not self.lock.locked():
             self.release()
 
-    def shoot(self, evs: list[float]) -> dict:
+    def shoot(self, evs: list[float]) -> dict[str, object]:
         name = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         folder = SHOTS / name
         folder.mkdir(parents=True, exist_ok=True)
@@ -114,9 +121,14 @@ class Shutter:
         return sorted(p.name for p in SHOTS.iterdir() if p.is_dir()) if SHOTS.is_dir() else []
 
 
+def iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat()
+
+
 def parse_evs(raw: str) -> list[float]:
     """'-2,0,2' -> [-2.0, 0.0, 2.0]; ValueError when out of range or empty."""
-    evs = [float(v) for v in raw.split(",") if v.strip()]
+    # Tenths of a stop at most, so a file name never needs an exponent.
+    evs = [round(float(v), 1) for v in raw.split(",") if v.strip()]
     if not evs or len(evs) > 5 or not all(EV_RANGE[0] <= ev <= EV_RANGE[1] for ev in evs):
         raise ValueError(raw)
     return evs
@@ -129,7 +141,7 @@ class Handler(BaseHTTPRequestHandler):
         host = self.client_address[0].removeprefix("::ffff:")
         return any(ipaddress.ip_address(host) in net for net in ALLOWED)
 
-    def reply(self, status: HTTPStatus, body: dict | None = None) -> None:
+    def reply(self, status: HTTPStatus, body: dict[str, object] | None = None) -> None:
         data = json.dumps(body if body is not None else {"status": status.phrase}).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -145,9 +157,9 @@ class Handler(BaseHTTPRequestHandler):
         parts = [p for p in url.path.split("/") if p]
         match method, parts:
             case "GET", ["status"]:
-                until = self.shutter.hold_until if self.shutter.held() else None
+                until = self.shutter.active_hold()
                 self.reply(HTTPStatus.OK, {
-                    "hold_until": datetime.fromtimestamp(until, timezone.utc).isoformat() if until else None,
+                    "hold_until": iso(until) if until else None,
                     "streaming": self.shutter.streaming(),
                     "shots": self.shutter.shots(),
                 })
@@ -157,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     return self.reply(HTTPStatus.BAD_REQUEST)
                 until = self.shutter.hold(minutes)
-                self.reply(HTTPStatus.OK, {"hold_until": datetime.fromtimestamp(until, timezone.utc).isoformat()})
+                self.reply(HTTPStatus.OK, {"hold_until": iso(until)})
             case "DELETE", ["hold"]:
                 self.shutter.release()
                 self.reply(HTTPStatus.OK)
@@ -187,21 +199,30 @@ class Handler(BaseHTTPRequestHandler):
                 with path.open("rb") as f:
                     shutil.copyfileobj(f, self.wfile)
             case "DELETE", ["shots", shot] if SHOT_NAME.match(shot):
+                # Idempotent: a shot already gone is as good as deleted.
                 shutil.rmtree(SHOTS / shot, ignore_errors=True)
                 self.reply(HTTPStatus.OK)
             case _:
                 self.reply(HTTPStatus.NOT_FOUND)
 
+    def handle_method(self, method: str) -> None:
+        # systemctl failing (sudo, a stuck unit) is a 500 with a reason, not
+        # a dropped connection.
+        try:
+            self.route(method)
+        except subprocess.SubprocessError as e:
+            self.reply(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"systemctl failed: {e}"})
+
     def do_GET(self) -> None:
-        self.route("GET")
+        self.handle_method("GET")
 
     def do_POST(self) -> None:
-        self.route("POST")
+        self.handle_method("POST")
 
     def do_DELETE(self) -> None:
-        self.route("DELETE")
+        self.handle_method("DELETE")
 
-    def log_message(self, fmt: str, *args) -> None:  # journald, one line a request
+    def log_message(self, fmt: str, *args: object) -> None:  # journald, one line a request
         print(f"{self.client_address[0]} {fmt % args}", file=sys.stderr, flush=True)
 
 
