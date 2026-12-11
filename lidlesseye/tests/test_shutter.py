@@ -26,19 +26,29 @@ case "$1" in
 esac
 """
 
-FAKE_RPICAM = """#!/bin/sh
-# rpicam-still ... -o FILE: logs the call, writes a tiny file, and prints
-# metadata when asked (the dark: auto-exposure at its 133 ms, 8x ceiling).
-echo "$*" >> "$STATE_DIR/rpicam.log"
-[ -n "$FAIL" ] && exit 1
-case "$*" in *"--metadata -"*)
-    echo "Still capture image received"
-    echo '{"ExposureTime": 133164, "AnalogueGain": 8.0, "DigitalGain": 1.0}' ;;
-esac
-while [ $# -gt 0 ]; do
-    if [ "$1" = -o ]; then printf 'jpeg' > "$2"; fi
-    shift
-done
+FAKE_RPICAM = f"""#!{sys.executable}
+# rpicam-still ... -o FILE: logs the call and writes the file: a tiny JPEG
+# stand-in, or for a YUV probe a frame whose brightness follows the light the
+# way the real camera's does: 100 at SCENE_LIGHT, the light the scene needs
+# (shutter us x gain), clipped at 255. Its curve is written out here on
+# purpose, not taken from shutter.py: the meter must cope with the camera,
+# not with its own model of it.
+import os, sys
+args = sys.argv[1:]
+with open(os.path.join(os.environ["STATE_DIR"], "rpicam.log"), "a") as log:
+    log.write(" ".join(args) + "\\n")
+if os.environ.get("FAIL"):
+    sys.exit(1)
+opt = lambda name: args[args.index(name) + 1]
+if "yuv420" in args:
+    light = float(opt("--shutter")) * float(opt("--gain"))
+    y = min(255, round(100 * (light / float(os.environ.get("SCENE_LIGHT", "2000"))) ** (1 / 2.2)))
+    w, h = int(opt("--width")), int(opt("--height"))
+    data = bytes([y]) * (w * h) + bytes([128]) * (w * h // 2)
+else:
+    data = b"jpeg"
+with open(opt("-o"), "wb") as f:
+    f.write(data)
 """
 
 
@@ -96,15 +106,21 @@ class ShutterTest(unittest.TestCase):
         # The default: a bracket and two more at 0 to average away the grain.
         self.assertEqual(shot["files"], ["0-ev-2.jpg", "1-ev+0.jpg", "2-ev+2.jpg", "3-ev+0.jpg", "4-ev+0.jpg"])
         rpicam = (self.tmp / "rpicam.log").read_text().splitlines()
-        self.assertEqual(len(rpicam), 5)
-        # The first 0 EV is metered first; the rest are set by hand from it.
-        self.assertIn("--metadata -", rpicam[0])
-        self.assertIn("1-ev+0.jpg", rpicam[0])
-        self.assertTrue(all("--shutter" in line for line in rpicam[1:]))
-        self.assertEqual(shot["metered"], {"shutter_us": 133164, "gain": 8.0})
-        for line in rpicam:
+        probes = [line for line in rpicam if "yuv420" in line]
+        stills = [line for line in rpicam if "yuv420" not in line]
+        # Metered first (probes), then the five stills, all set by hand.
+        self.assertEqual(rpicam[:len(probes)], probes)
+        self.assertEqual(len(stills), 5)
+        self.assertEqual(shot["metered"]["probes"], len(probes))
+        self.assertLessEqual(abs(shot["metered"]["mean_y"] - 100), 15)
+        for line in stills:
+            self.assertIn("--shutter", line)
             self.assertIn("--awb daylight", line)  # sunsets keep their colour
             self.assertIn("--width 2592 --height 1944", line)  # the full sensor
+        for line in probes:
+            self.assertIn("--mode 2592:1944:10:P", line)  # the stills' sensitivity
+        # The probe frames don't linger in the shot.
+        self.assertEqual(sorted(p.name for p in (self.tmp / "shots" / shot["shot"]).iterdir()), shot["files"])
 
         self.assertEqual(self.call("GET", "/status")[1]["shots"], [shot["shot"]])
         status, data = self.call("GET", f"/shots/{shot['shot']}/1-ev+0.jpg")
@@ -132,7 +148,7 @@ class ShutterTest(unittest.TestCase):
 
     def test_bad_exposures_are_refused(self):
         self.call("POST", "/hold")
-        for ev in ("", "9", "a,b", "-1,0,1,2,3,4", "-2,2"):
+        for ev in ("", "9", "a,b", "-1,0,1,2,3,4", "-5,0"):
             with self.subTest(ev=ev):
                 self.assertEqual(self.call("POST", f"/shoot?ev={ev}")[0], 400)
 
@@ -157,26 +173,69 @@ class ShutterTest(unittest.TestCase):
                 request.client_address = (host, 1234)
                 self.assertIs(request.allowed(), allowed)
 
+    def meter_in(self, scene_light, last=None):
+        shutter = self.mod.Shutter()
+        shutter.last_light = last
+        (self.tmp / "rpicam.log").unlink(missing_ok=True)
+        with mock.patch.dict(os.environ, SCENE_LIGHT=str(scene_light)):
+            return shutter.meter(self.tmp / "probe.yuv"), shutter
+
+    def test_the_meter_finds_the_light(self):
+        # Daylight to deep dusk: from the first guess, a few probes at most.
+        for scene in (1_000, 2_000, 60_000, 1_500_000):
+            with self.subTest(scene=scene):
+                reading, _ = self.meter_in(scene)
+                self.assertLessEqual(reading.probes, self.mod.MAX_PROBES)
+                self.assertLessEqual(abs(reading.mean_y - 100), 15)
+                self.assertAlmostEqual(reading.light / scene, 1, delta=0.4)
+
+    def test_the_meter_starts_from_the_last_reading(self):
+        # A minute later the light has hardly moved: one probe.
+        reading, shutter = self.meter_in(2_100, last=(time.time() - 60, 2_000.0))
+        self.assertEqual(reading.probes, 1)
+        self.assertEqual(shutter.last_light[1], 2_000.0)
+        # An old reading (yesterday's) isn't a guess worth starting from.
+        reading, _ = self.meter_in(2_100, last=(time.time() - 86_400, 1_000_000.0))
+        self.assertGreater(reading.probes, 1)
+
+    def test_the_meter_stops_at_the_cameras_limits(self):
+        # Darker than 0.5 s at 16x can reach: from the last reading (already
+        # at the most light there is), one probe and it stops.
+        top = self.mod.LIGHT_RANGE[1]
+        reading, _ = self.meter_in(1e9, last=(time.time() - 60, top))
+        self.assertEqual((reading.light, reading.probes), (top, 1))
+
+    def test_correct(self):
+        # Too bright: less light, but never past 16x a step; black: exactly 16x more.
+        self.assertTrue(10_000 / 16 <= self.mod.correct(10_000, 255) < self.mod.correct(10_000, 150) < 10_000)
+        self.assertEqual(self.mod.correct(10_000, 0), 160_000)
+        self.assertEqual(self.mod.correct(10_000, 100), 10_000)
+        self.assertEqual(self.mod.correct(150, 255), 100)  # never under the floor
+
+    def test_mean_luma(self):
+        self.assertEqual(self.mod.mean_luma(bytes([10, 20, 30, 40]) + b"\x80\x80", 2, 2), 25)
+        with self.assertRaises(ValueError):
+            self.mod.mean_luma(b"\x00", 2, 2)
+
     def test_the_bracket_prefers_a_longer_shutter_to_more_gain(self):
-        dark = (133_164, 8.0)  # auto-exposure's ceiling
-        # +2 in the dark: 4x the light, the shutter capped at 1 s, the rest gain.
-        shutter, gain = self.mod.bracket(dark, 2)
-        self.assertEqual(shutter, 1_000_000)
-        self.assertAlmostEqual(gain, 133_164 * 8 * 4 / 1_000_000, places=3)
-        # 0 by hand: the same light, but on the shutter, at gain 1.
-        self.assertEqual(self.mod.bracket(dark, 0), (1_000_000, 133_164 * 8 / 1_000_000))
+        dusk = 133_164 * 8.0  # a meter reading: shutter us x gain
+        # +2 at dusk: 4x the light, the shutter capped at 0.5 s, the rest gain.
+        shutter, gain = self.mod.bracket(dusk, 2)
+        self.assertEqual(shutter, 500_000)
+        self.assertAlmostEqual(gain, 133_164 * 8 * 4 / 500_000, places=3)
+        # 0: the same light, the shutter at its cap, the rest gain.
+        self.assertEqual(self.mod.bracket(dusk, 0), (500_000, 133_164 * 8 / 500_000))
         # Daylight (2 ms at 1x): -2 is a quarter of the shutter, gain 1.
-        self.assertEqual(self.mod.bracket((2000, 1.0), -2), (500, 1.0))
+        self.assertEqual(self.mod.bracket(2000, -2), (500, 1.0))
         # Never past the gain's ceiling, never under 100 us.
-        self.assertEqual(self.mod.bracket((1_000_000, 16.0), 4)[1], 16.0)
-        self.assertEqual(self.mod.bracket((100, 1.0), -4)[0], 100)
+        self.assertEqual(self.mod.bracket(500_000 * 16.0, 4)[1], 16.0)
+        self.assertEqual(self.mod.bracket(100, -4)[0], 100)
 
     def test_parse_evs(self):
         self.assertEqual(self.mod.parse_evs("-2,0,2"), [-2.0, 0.0, 2.0])
         self.assertEqual(self.mod.parse_evs("0,0.5"), [0.0, 0.5])
         self.assertEqual(self.mod.parse_evs("0.00001"), [0.0])  # never an exponent in a name
-        with self.assertRaises(ValueError):
-            self.mod.parse_evs("0.5")  # nothing to meter from
+        self.assertEqual(self.mod.parse_evs("0.5"), [0.5])  # every frame is set by hand: no 0 needed
 
 
 if __name__ == "__main__":
