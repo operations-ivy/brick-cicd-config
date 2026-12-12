@@ -1260,7 +1260,10 @@ ssh zaphod@<node> 'sh /tmp/pironman-install/install.sh; rm -rf /tmp/pironman-ins
   `/dev/i2c-1` (the bus runs at 100 kHz: only the 8-row pages that changed
   are sent, at up to 20 fps), and says the panel's setup again every 30 s,
   since a pironman5 restart switches it off. About 1.5% of a core.
-  `brick_sea.py --demo big` (with the unit stopped) shows one sea whatever
+  Against burn-in (brick2000's screen keeps the ghost of pironman5's status
+  page): the water is CRT scanlines under a solid edge, the lit rows swap
+  hourly, and a tide moves the sea 8 pixels over 20 minutes, so no row
+  stays lit. `brick_sea.py --demo big` (with the unit stopped) shows one sea whatever
   the cluster; `--preview out.png tsunami` draws the three screens to a
   file. The case button no longer pages the OLED.
 - **pironman5's OLED is off:** `oled_enable` false in its `config.json`.

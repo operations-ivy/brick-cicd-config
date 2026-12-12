@@ -14,6 +14,12 @@ The sea, from Prometheus every 30 s (`sea_state`):
   the API server down, or Prometheus unreachable for 3 minutes. A wall of
   water fills the screens, crashes across all three, and drains.
 A new state starts on the next 12 s cycle, so the nodes switch together.
+
+Against burn-in (brick2000's screen carries the ghost of pironman5's status
+page, 2026-12-12): the water is drawn in CRT scanlines, every other row
+dark, the edge solid so the shapes still read; the lit rows swap every hour;
+and a tide raises and lowers the sea 8 pixels over 20 minutes, so no row
+stays lit all day.
 The state goes to /run/brick-sea/state for the LEDs, which follow the wave
 in their neon show (brick_neon_leds.py).
 
@@ -52,6 +58,10 @@ SPAN = len(CASES) * W + (len(CASES) - 1) * GAP
 CYCLE_S = 12.0
 FPS = 20
 FULL = (1 << H) - 1
+SCANLINES = int("01" * (H // 2), 2)  # the even rows (bit 0 the top)
+SCANLINE_SWAP_S = 3600.0
+TIDE_PX = 4.0  # up and down from the mean: 8 pixels in all
+TIDE_S = 1200.0
 
 PROMETHEUS = "https://prometheus.brick.nozdormu.cloud"
 POLL_S = 30.0
@@ -91,7 +101,7 @@ class Sea:
 
 
 SEAS = {
-    "calm": Sea(level=14, chop=1.5, crest=14, back=90, front=70, cross_s=CYCLE_S, curl=0),
+    "calm": Sea(level=12, chop=1.5, crest=12, back=90, front=70, cross_s=CYCLE_S, curl=0),
     "big": Sea(level=14, chop=3.0, crest=30, back=70, front=10, cross_s=8.0, curl=11),
     "tsunami": Sea(level=16, chop=4.0, crest=40, back=130, front=9, cross_s=5.0, curl=18),
 }
@@ -125,7 +135,18 @@ def surface(x: float, t: float, sea: Sea) -> float:
     swell = sea.crest * math.exp(-((d / width) ** 2))
     ripples = sea.chop * (0.6 * math.sin(2 * math.pi * (x / 37 - t / 3.1))
                           + 0.4 * math.sin(2 * math.pi * (x / 23 + t / 4.7)))
-    return sea.level + swell + ripples
+    return sea.level + tide(t) + swell + ripples
+
+
+def tide(t: float) -> float:
+    return TIDE_PX * math.sin(2 * math.pi * t / TIDE_S)
+
+
+def scanlines(lit: int, t: float) -> int:
+    """Every other row of the lit pixels, the top two rows of each run solid."""
+    edge = lit & ~((lit << 1) & (lit << 2))  # a row with an unlit row one or two above it
+    rows = SCANLINES if int(t // SCANLINE_SWAP_S) % 2 == 0 else SCANLINES << 1
+    return (edge | (lit & rows)) & FULL
 
 
 def case_left(case: int) -> int:
@@ -161,7 +182,7 @@ def columns(t: float, state: str, case: int) -> list[int]:
             # The lip: a disc thrown forward off the crest, the barrel bitten out under it.
             col |= _disc(x + 0.5, c + 0.4 * r, top + 0.9 * r, r)
             col &= ~_disc(x + 0.5, c + 1.25 * r, top + 1.55 * r, 0.85 * r)
-        cols.append(col & FULL)
+        cols.append(scanlines(col & FULL, t))
     return cols
 
 

@@ -14,8 +14,8 @@ T0 = 1800000000.0  # a cycle boundary (divisible by 12)
 
 
 def height(col: int) -> int:
-    """Lit rows in a column."""
-    return bin(col).count("1")
+    """How high the column's lit pixels reach, in rows up from the bottom."""
+    return sea.H - ((col & -col).bit_length() - 1) if col else 0
 
 
 def tallest(state: str, case: int | None = None) -> int:
@@ -94,13 +94,43 @@ class Wave(unittest.TestCase):
         for state in sea.STATES:
             for case in range(len(sea.CASES)):
                 cols = sea.columns(T0 + 11.9, state, case)  # the wave gone by
-                self.assertTrue(all(col >> (sea.H - 1) & 1 for col in cols), (state, case))
+                self.assertTrue(all(col >> (sea.H - 2) & 3 for col in cols), (state, case))
                 self.assertFalse(any(col & 1 for col in cols), (state, case))
 
     def test_a_frame_depends_only_on_the_time_and_state(self):
         a = [sea.columns(T0 + dt, "big", 1) for dt in (0.5, 3.25, 7.0)]
         b = [sea.columns(T0 + dt, "big", 1) for dt in (7.0, 3.25, 0.5)][::-1]
         self.assertEqual(a, b)
+
+
+class BurnIn(unittest.TestCase):
+    def test_the_water_is_scanlines_under_a_solid_edge(self):
+        lit = sea._span(40, sea.H)  # water from row 40 down
+        drawn = sea.scanlines(lit, T0)
+        self.assertEqual(drawn >> 40 & 0b11, 0b11)  # the edge: rows 40 and 41
+        below = [drawn >> y & 1 for y in range(42, sea.H)]
+        self.assertEqual(sum(below), len(below) // 2)
+        self.assertTrue(all(a != b for a, b in zip(below, below[1:])))
+
+    def test_the_lit_rows_swap_every_hour(self):
+        lit = sea._span(20, sea.H)
+        now, later = sea.scanlines(lit, T0), sea.scanlines(lit, T0 + sea.SCANLINE_SWAP_S)
+        edge = sea._span(20, 22)
+        self.assertEqual((now & ~edge) & (later & ~edge), 0)
+        self.assertEqual((now | later), lit)
+
+    def test_the_tide_moves_the_sea_eight_pixels_over_twenty_minutes(self):
+        levels = [sea.tide(T0 + k * 10) for k in range(int(sea.TIDE_S / 10))]
+        self.assertAlmostEqual(max(levels) - min(levels), 2 * sea.TIDE_PX, delta=0.1)
+        self.assertAlmostEqual(sea.tide(T0), sea.tide(T0 + sea.TIDE_S), places=6)
+
+    def test_no_row_stays_lit_through_two_hours(self):
+        # The calm sea over a scanline swap: every row is dark some of the time.
+        always = sea.FULL
+        for k in range(0, int(2 * sea.SCANLINE_SWAP_S), 60):
+            for col in sea.columns(T0 + k, "calm", 1)[::16]:
+                always &= col
+        self.assertEqual(always, 0)
 
 
 class Bytes(unittest.TestCase):
