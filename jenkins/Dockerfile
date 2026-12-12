@@ -5,7 +5,7 @@
 # and the jobs and their scripts), so the controller starts and runs jobs with
 # no internet, the lesson of the 2026-09-29 outage, and an image tag pins
 # exactly what runs. Built and pushed by jenkins/release.
-FROM jenkins/jenkins:2.580.1-jdk21
+FROM jenkins/jenkins:2.580.3-jdk21
 
 USER root
 # kubectl within one minor version of the cluster (k3s v1.36.4); helm as on the laptop.
