@@ -48,6 +48,7 @@ import time
 import urllib.parse
 import urllib.request
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -153,7 +154,7 @@ def case_left(case: int) -> int:
     return case * (W + GAP)
 
 
-def _span(top: float, bottom: float) -> int:
+def span(top: float, bottom: float) -> int:
     """The bits of rows top..bottom (fractional, clipped) in one column."""
     y0, y1 = max(0, round(top)), min(H, round(bottom))
     return ((1 << (y1 - y0)) - 1) << y0 if y1 > y0 else 0
@@ -164,7 +165,7 @@ def _disc(column_x: float, cx: float, cy: float, r: float) -> int:
     if r <= 0 or abs(dx) >= r:
         return 0
     half = math.sqrt(r * r - dx * dx)
-    return _span(cy - half, cy + half)
+    return span(cy - half, cy + half)
 
 
 def columns(t: float, state: str, case: int) -> list[int]:
@@ -177,7 +178,7 @@ def columns(t: float, state: str, case: int) -> list[int]:
     cols = []
     for i in range(W):
         x = left + i
-        col = _span(H - surface(x + 0.5, t, sea), H)
+        col = span(H - surface(x + 0.5, t, sea), H)
         if r:
             # The lip: a disc thrown forward off the crest, the barrel bitten out under it.
             col |= _disc(x + 0.5, c + 0.4 * r, top + 0.9 * r, r)
@@ -222,11 +223,12 @@ QUERY_ERRORS = (OSError, RuntimeError, ValueError, KeyError, IndexError)
 class Watch:
     """The sea state, polled; it changes only at a cycle boundary."""
 
-    def __init__(self, prom: Prometheus, clock=time.time):
+    def __init__(self, prom: Prometheus, clock: Callable[[], float] = time.time):
         self.prom, self.clock = prom, clock
         self.answered = clock()
         self.wanted = "calm"
-        self.cycle, self.state = None, "calm"
+        self.cycle: int | None = None
+        self.state = "calm"
 
     def poll(self) -> str:
         try:
@@ -254,7 +256,7 @@ def write_state(path: Path, state: str) -> None:
     tmp.replace(path)
 
 
-def read_state(path: Path = STATE_FILE, max_age: float = 120.0, clock=time.time) -> str:
+def read_state(path: Path = STATE_FILE, max_age: float = 120.0, clock: Callable[[], float] = time.time) -> str:
     """The sea the OLEDs show, for the LEDs; calm if it's missing or stale."""
     try:
         if clock() - path.stat().st_mtime > max_age:
@@ -302,7 +304,7 @@ class Oled:
 def which_case(hostname: str) -> int:
     name = hostname.split(".")[0]
     if name not in CASES:
-        raise SystemExit(f"brick_sea.py: {name} isn't one of the cases {CASES}")
+        raise ValueError(f"{name} isn't one of the cases {CASES}")
     return CASES.index(name)
 
 
@@ -311,7 +313,10 @@ def run(off: bool = False, demo: str | None = None) -> int:
     if off:
         oled.off()
         return 0
-    case = which_case(socket.gethostname())
+    try:
+        case = which_case(socket.gethostname())
+    except ValueError as e:
+        raise SystemExit(f"brick_sea.py: {e}") from e
 
     def stop(*_):
         oled.off()

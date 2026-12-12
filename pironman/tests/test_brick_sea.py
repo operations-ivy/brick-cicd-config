@@ -105,7 +105,7 @@ class Wave(unittest.TestCase):
 
 class BurnIn(unittest.TestCase):
     def test_the_water_is_scanlines_under_a_solid_edge(self):
-        lit = sea._span(40, sea.H)  # water from row 40 down
+        lit = sea.span(40, sea.H)  # water from row 40 down
         drawn = sea.scanlines(lit, T0)
         self.assertEqual(drawn >> 40 & 0b11, 0b11)  # the edge: rows 40 and 41
         below = [drawn >> y & 1 for y in range(42, sea.H)]
@@ -113,9 +113,9 @@ class BurnIn(unittest.TestCase):
         self.assertTrue(all(a != b for a, b in zip(below, below[1:])))
 
     def test_the_lit_rows_swap_every_hour(self):
-        lit = sea._span(20, sea.H)
+        lit = sea.span(20, sea.H)
         now, later = sea.scanlines(lit, T0), sea.scanlines(lit, T0 + sea.SCANLINE_SWAP_S)
-        edge = sea._span(20, 22)
+        edge = sea.span(20, 22)
         self.assertEqual((now & ~edge) & (later & ~edge), 0)
         self.assertEqual((now | later), lit)
 
@@ -185,7 +185,7 @@ class Install(unittest.TestCase):
 
     def test_each_case_knows_its_place(self):
         self.assertEqual([sea.which_case(h) for h in ("brick420", "brick2000.lan", "brick666")], [0, 1, 2])
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(ValueError):
             sea.which_case("bricktop")
 
     def test_unknown_arguments_are_exit_2(self):
