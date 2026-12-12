@@ -1222,11 +1222,11 @@ datastore passed `PRAGMA integrity_check` and listed all five nodes, and the
 three sealing keys and the full TLS directory were there. The full restore
 in step 2 is what moved the control plane to brickronomicon the same day.
 
-## Pironman nodes: the case LEDs
+## Pironman nodes: the case LEDs and OLEDs
 
 brick2000, brick666 and brick420 sit in SunFounder Pironman cases, whose
 `pironman5` service runs the fans, the OLED and four RGB LEDs. `pironman/`
-takes over the LEDs and leaves the rest to it. Install or update it on a node
+takes over the LEDs and the OLED and leaves the rest to it. Install or update it on a node
 from a copy of the directory, after pironman5 (sudo is passwordless there):
 
 ```bash
@@ -1243,6 +1243,33 @@ ssh zaphod@<node> 'sh /tmp/pironman-install/install.sh; rm -rf /tmp/pironman-ins
   frame at 40 fps), so all three show the same frame together without
   talking to each other. bricktop's HUE 2 strip runs the same show (see
   "bricktop"). About 1.5% of a core. Stopping it blanks the LEDs.
+- **`brick-sea.service`** runs `brick_sea.py` (standard library only): the
+  three OLEDs are windows onto one sea, left to right brick420, brick2000,
+  brick666, and a wave rolls across them every 12 s, its size the
+  cluster's health from Prometheus every 30 s. **Calm:** nothing firing, a
+  low swell. **Big:** a warning alert, a tall wave with a curling lip.
+  **Tsunami:** a critical alert, a node NotReady outside a maintenance
+  window, the API server down, or Prometheus silent for 3 minutes; a wave
+  near the screen's height. A new state starts at the next 12 s boundary,
+  so the nodes switch together; frames come from the wall clock, as the
+  LEDs' do. It writes the state to `/run/brick-sea/state`, and the LEDs ride
+  the wave in their show (calm: a little brighter as the swell passes; big:
+  washed cyan, white at the crest; tsunami: a pink undertone, white as the
+  wall passes); the pulse, glitch and sweep keep their timing, and
+  bricktop's strip calls `frame()` without a sea. It draws over
+  `/dev/i2c-1` (the bus runs at 100 kHz: only the 8-row pages that changed
+  are sent, at up to 20 fps), and says the panel's setup again every 30 s,
+  since a pironman5 restart switches it off. About 1.5% of a core.
+  Against burn-in (brick2000's screen keeps the ghost of pironman5's status
+  page): the water is CRT scanlines under a solid edge, the lit rows swap
+  hourly, and a tide moves the sea 8 pixels over 20 minutes, so no row
+  stays lit. `brick_sea.py --demo big` (with the unit stopped) shows one sea whatever
+  the cluster; `--preview out.png tsunami` draws the three screens to a
+  file. The case button no longer pages the OLED.
+- **pironman5's OLED is off:** `oled_enable` false in its `config.json`.
+  `install.sh` leaves it on, and skips brick-sea, on a pironman5 without
+  `pm_auto/addons/oled` (1.1.x): that one blanks a disabled OLED every
+  second.
 - **pironman5's LED driver is idled:** `rgb_led_count` 0 and `rgb_enable`
   false in its `config.json` (in `/opt/pironman5/`, or inside its package on
   older versions). Its CLI refuses a count of 0, and with `rgb_enable` false
@@ -1252,7 +1279,9 @@ ssh zaphod@<node> 'sh /tmp/pironman-install/install.sh; rm -rf /tmp/pironman-ins
   InfluxDB with the HTTP and continuous-query logs off, at level `error`.
   brick2000 logged about 10,000 lines an hour before (2026-12-06).
 - Brightness, speeds and the palette are constants at the top of
-  `brick_neon_leds.py`; `tests/` checks the colors keep the theme's hues.
+  `brick_neon_leds.py`, and the sea's sizes and speeds the `SEAS` table in
+  `brick_sea.py`; `tests/` checks the colors keep the theme's hues and the
+  waves grow with the trouble.
 
 ## Metrics
 

@@ -19,6 +19,12 @@ def hue(rgb) -> float:
     return colorsys.rgb_to_hsv(*(c / 255 for c in rgb))[0] * 360
 
 
+def hue_gap(a, b) -> float:
+    """Degrees between two colors' hues, the short way round."""
+    d = abs(hue(a) - hue(b))
+    return min(d, 360 - d)
+
+
 def hex_rgb(text: str) -> tuple[int, int, int]:
     return tuple(bytes.fromhex(text.lstrip("#")))
 
@@ -30,8 +36,7 @@ def minute(t: float) -> float:
 class Palette(unittest.TestCase):
     def test_each_led_color_keeps_its_theme_hue(self):
         for rgb, (name, theme) in zip(leds.PALETTE, THEME.items()):
-            diff = abs(hue(rgb) - hue(hex_rgb(theme)))
-            self.assertLess(min(diff, 360 - diff), 15, name)
+            self.assertLess(hue_gap(rgb, hex_rgb(theme)), 15, name)
 
     def test_the_gradient_loops_through_the_palette(self):
         self.assertEqual(leds.gradient(0.0), leds.PALETTE[0])
@@ -80,6 +85,60 @@ class Frames(unittest.TestCase):
             for pixel in map(leds.to_pixel, leds.frame(T0 + dt / 2)):
                 self.assertTrue(all(isinstance(c, int) and 0 <= c <= cap for c in pixel))
         self.assertEqual(leds.to_pixel(leds.OFF), (0, 0, 0))
+
+
+class Sea(unittest.TestCase):
+    """The neon show under the OLEDs' sea: its colors and timing stay the theme's."""
+
+    def test_a_calm_sea_with_no_wave_is_the_show_unchanged(self):
+        for dt in (0.0, 0.3, 7.7, 41.0):
+            self.assertEqual(leds.frame(T0 + dt, state="calm", surge=0.0), leds.frame(T0 + dt))
+
+    def test_a_calm_swell_only_brightens_and_keeps_each_hue(self):
+        for base in leds.PALETTE:
+            lifted = leds.sea(base, "calm", 1.0)
+            self.assertGreaterEqual(sum(lifted), sum(base))
+            self.assertTrue(all(c <= 255 for c in lifted))
+            self.assertAlmostEqual(hue(lifted), hue(base), delta=1)
+
+    def test_a_big_wave_washes_cyan_then_white_at_its_crest(self):
+        base = leds.PALETTE[2]  # violet: far from both
+        half = leds.sea(base, "big", 0.6)
+        self.assertLess(abs(hue(half) - hue(leds.PALETTE[1])), abs(hue(base) - hue(leds.PALETTE[1])))
+        crest = leds.sea(base, "big", 1.0)
+        self.assertGreater(min(crest), min(half))  # whiter: its weakest channel rises
+        self.assertEqual(leds.sea(base, "big", 0.0), base)
+
+    def test_a_tsunami_leans_pink_and_its_wall_goes_white(self):
+        pink = leds.PALETTE[3]
+        for base in leds.PALETTE[:3]:
+            tinted = leds.sea(base, "tsunami", 0.0)
+            self.assertLess(hue_gap(tinted, pink), hue_gap(base, pink))
+        self.assertGreater(min(leds.sea(leds.PALETTE[0], "tsunami", 1.0)), 150)
+
+    def test_the_glitch_keeps_its_moment_under_every_sea(self):
+        # The same LEDs stutter at the same 40 ms ticks whatever the sea.
+        cycle = int(T0 // leds.CYCLE_S) + 1
+        start = cycle * leds.CYCLE_S + leds.glitch_start(cycle)
+        stutter = {leds.WHITE, leds.PALETTE[3], leds.OFF}
+
+        def stuttered(state: str, t: float) -> list[bool]:
+            return [c in stutter for c in leds.frame(t, state=state, surge=0.5)]
+
+        ticks = [start + (k + 0.5) / 25 for k in range(int(leds.GLITCH_S * 25))]
+        calm = [stuttered("calm", t) for t in ticks]
+        self.assertTrue(any(map(any, calm)))  # the glitch happens
+        self.assertFalse(any(stuttered("calm", start - 1.0)))  # and only then
+        for state in ("big", "tsunami"):
+            with self.subTest(state=state):
+                self.assertEqual([stuttered(state, t) for t in ticks], calm)
+
+    def test_every_sea_keeps_pixels_within_the_brightness_cap(self):
+        cap = round(255 * leds.BRIGHTNESS)
+        for state in ("calm", "big", "tsunami"):
+            for surge in (0.0, 0.5, 1.0):
+                for pixel in map(leds.to_pixel, leds.frame(T0, state=state, surge=surge)):
+                    self.assertTrue(all(0 <= c <= cap for c in pixel))
 
 
 class Pironman5Config(unittest.TestCase):

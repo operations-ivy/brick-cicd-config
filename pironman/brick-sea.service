@@ -1,0 +1,21 @@
+[Unit]
+Description=An ocean across the Pironman cases' OLEDs, its waves the cluster's health
+# After pironman5, which sets the OLED up when it starts; PartOf, so a
+# pironman5 restart (which blanks and switches the panel off) restarts this too.
+After=pironman5.service network-online.target time-sync.target
+Wants=network-online.target time-sync.target
+PartOf=pironman5.service
+
+[Service]
+# Standard library only: the system Python is enough.
+ExecStart=/usr/bin/python3 /usr/local/lib/brick-neon-leds/brick_sea.py
+ExecStopPost=-/usr/bin/python3 /usr/local/lib/brick-neon-leds/brick_sea.py --off
+# /run/brick-sea/state: the sea the screens show, for brick-neon-leds.
+RuntimeDirectory=brick-sea
+Restart=always
+RestartSec=5
+Nice=5
+
+[Install]
+# As brick-neon-leds: multi-user.target would be an ordering cycle with pironman5.
+WantedBy=pironman5.service
