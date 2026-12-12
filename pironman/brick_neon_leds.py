@@ -4,6 +4,9 @@ Every frame is a pure function of the wall clock, and the nodes are
 NTP-synced, so brick2000, brick666 and brick420 show the same frame at the
 same moment without talking to each other; bricktop's HUE 2 strip runs the
 same show through bricktop-hub (`frame(t, count)` for its 10 LEDs).
+On the cases the show also rides the sea on their OLEDs (brick_sea.py): as
+the wave passes a case, its LEDs swell with it, and the sea's state tints
+the show, the timing never changing (`sea`).
 pironman5 keeps the fans and the OLED; its own LED driver is idled
 (`idle_pironman5`: rgb_led_count 0, so it sends no pixels; with rgb_enable
 false alone it still blanks them every second).
@@ -19,6 +22,11 @@ The show, on a 32 s cycle:
 - once a cycle, a half-second glitch: LEDs stutter to white, pink or off,
   from a random seeded by the clock, so the nodes glitch together
 - at the top of each minute, a cyan sweep across all the LEDs
+
+The sea, over the show (the pulse, glitch and sweep keep their timing):
+- calm: the show as it is, a little brighter as the swell passes
+- big: the passing wave washes the LEDs cyan, its crest to white foam
+- tsunami: a pink undertone throughout, and the wall of water goes white
 """
 
 from __future__ import annotations
@@ -27,6 +35,7 @@ import json
 import math
 import random
 import signal
+import socket
 import sys
 import time
 from pathlib import Path
@@ -48,6 +57,7 @@ LAP_S = 4.0
 CYCLE_S = 32.0
 GLITCH_S = 0.5
 SWEEP_S = 0.8
+STATE_EVERY_S = 1.0  # how often the run loop reads the sea's state
 USAGE = "usage: brick_neon_leds.py [--off | --idle-pironman5 CONFIG]"
 
 Color = tuple[float, float, float]  # brick2000 runs pironman5 on Python 3.11
@@ -78,13 +88,28 @@ def glitch_start(cycle: int) -> float:
     return random.Random(f"glitch-{cycle}").uniform(6.0, CYCLE_S - 6.0)
 
 
-def frame(t: float, count: int = COUNT) -> list[Color]:
+def sea(led: Color, state: str, surge: float) -> Color:
+    """One LED of the show under the sea's state, as much of the wave on it as surge (0-1)."""
+    match state:
+        case "big":
+            led = mix(led, PALETTE[1], 0.6 * surge)
+            return mix(led, WHITE, 0.6 * max(0.0, surge - 0.75) / 0.25)
+        case "tsunami":
+            return mix(mix(led, PALETTE[3], 0.35), WHITE, 0.7 * surge)
+        case _:  # brighter, never past full, so the hue holds
+            lift = min(1 + 0.2 * surge, 255.0 / max(max(led), 1.0))
+            return tuple(c * lift for c in led)
+
+
+def frame(t: float, count: int = COUNT, state: str = "calm", surge: float = 0.0) -> list[Color]:
     """`count` LEDs' colors at wall-clock time t (0-255 floats, before gamma).
 
     The timing is the same for any count, so a longer strip stays in step.
+    The defaults are the show without the sea (bricktop's strip).
     """
     level = pulse(t)
-    leds = [tuple(c * level for c in gradient(t / LAP_S + i / count)) for i in range(count)]
+    leds = [sea(tuple(c * level for c in gradient(t / LAP_S + i / count)), state, surge)
+            for i in range(count)]
 
     since_minute = t % 60.0
     if since_minute < SWEEP_S:
@@ -121,6 +146,8 @@ def run(off: bool) -> int:
     import board
     import neopixel_spi as neopixel
 
+    import brick_sea  # installed beside this file on the cases
+
     strip = neopixel.NeoPixel_SPI(board.SPI(), COUNT, pixel_order=neopixel.GRB, auto_write=False)
 
     def blank(*_):
@@ -132,9 +159,14 @@ def run(off: bool) -> int:
         blank()
     signal.signal(signal.SIGTERM, blank)
     signal.signal(signal.SIGINT, blank)
+    case = brick_sea.which_case(socket.gethostname())
     step = 1.0 / FPS
+    state, read_at = "calm", 0.0
     while True:
-        for i, color in enumerate(frame(time.time())):
+        t = time.time()
+        if t - read_at >= STATE_EVERY_S:
+            state, read_at = brick_sea.read_state(), t
+        for i, color in enumerate(frame(t, state=state, surge=brick_sea.surge(t, state, case))):
             strip[i] = to_pixel(color)
         strip.show()
         # Sleep to the next frame boundary on the wall clock, so nodes stay in phase.
