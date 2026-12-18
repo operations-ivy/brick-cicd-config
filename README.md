@@ -145,6 +145,7 @@ script in git that runs from anywhere, not a Jenkins job.
 | `test-all` | Runs every `test-<repo>` on `main`, one at a time, and fails naming the repos that failed (nightly) | |
 | `build-branches` | Every 2 minutes, builds what pushed branches ask for through `build-image`: `feature/*` as `dev-<commit>`, `release/*` as any `newTag` Docker Hub doesn't have (`bin/find-builds`). A failed build waits for a new commit; a release pinning a tag built from another commit goes unstable. Not shown as running on the board | |
 | `prune-dev-images` | Deletes `dev-*` tags older than 3 days from Docker Hub and the nodes (nightly) | |
+| `build-torgo-bubble` | Builds torgo's speech bubble firmware (operations-ivy/torgo's `bubble/`, an Arduino sketch for the ESP32-C6 on torgo's USB) from a branch, with the versions in its `bubble/build.yaml`, in a throwaway pod on bricktop; keeps the image as an artifact, then flashes it through torgo (`jenkins-gate flash-bubble`) | `BRANCH=<branch>` (empty: `main`); `FLASH=false` to only build |
 | `build-image` | Builds an app image (`lib/build.groovy`'s table: wigle-sync, wigle-console, joke-reader, joke-importer, overwatch, presto-photos, brick-games) from a commit of its repo, reproducibly, in a rootless BuildKit pod on brick2000, and pushes it to Docker Hub; refuses a tag Hub already has | `IMAGE=whitepatrick/<name>`, `REF=<full commit>`, `TAG=<version>`; `PUSH=false` to only build |
 | `verify-images` | For each app image, rebuilds the commit its newest Hub tag's revision label names, from scratch, and fails naming any whose digest differs (nightly, after `test-all`) | |
 | `chuck-importer` | Runs the chucks-wisdom joke importer (a Kubernetes Job) | `QUERY`, `CATEGORIES`, `JOKES`, `TRIES_PER_CATEGORY`, `MAX_DUPLICATES`, `SLEEP_SECONDS` (see chucks-wisdom's `CLUSTER_SETUP.md`), `WAIT=true` to wait for it |
@@ -176,8 +177,10 @@ Jenkins' key can run one thing on a host: `jenkins-gate`
 `command="/usr/local/bin/jenkins-gate",restrict` (#133). The gate allows only
 what the jobs do: `true`, `deploy <repo> <branch>`, `is-active`,
 `board-state`, `busy`, `pause`, `poweroff`, `crictl-images`/`crictl-rmi`
-(the k3s nodes) and `docker-images`/`docker-rmi` (brick9000), each argument a
-plain name; anything else is refused (exit 126). So no shell, no port
+(the k3s nodes), `docker-images`/`docker-rmi` (brick9000) and
+`flash-bubble <sha256> <bytes>` (torgo: the image on stdin, checked, then
+esptool on the bubble's own USB port), each argument a plain name; anything
+else is refused (exit 126). So no shell, no port
 forwarding, no general `sudo`, and k3s' admin kubeconfig isn't reachable with
 it (the jobs use their ServiceAccount). The callers run `jenkins-gate
 <command>`, which also works from the laptop with your own key.
@@ -187,8 +190,11 @@ password on each host; safe to run again, and after any change to the gate):
 
 ```bash
 ssh-keygen -y -f ~/.config/brick-jenkins/secrets/ssh_key | sed 's/$/ jenkins@brick/' >/tmp/jenkins.pub
-jenkins/gate/install /tmp/jenkins.pub brickronomicon brick420 brick2000 brick666 brick9000 brick1982
+jenkins/gate/install /tmp/jenkins.pub brickronomicon brick420 brick2000 brick666 brick9000 brick1982 torgo
 ```
+
+torgo also needs esptool for `flash-bubble`, in a venv in zaphod's home:
+`python3 -m venv ~/esp-tools && ~/esp-tools/bin/pip install esptool`.
 
 To rotate the key: make a new one (`ssh-keygen -t ed25519 -N '' -C
 jenkins@brick -f ~/.config/brick-jenkins/secrets/ssh_key`, the old one moved

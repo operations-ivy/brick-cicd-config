@@ -1,0 +1,17 @@
+#!/bin/sh
+# Flash torgo's speech bubble (the ESP32-C6 on torgo's USB) with an image
+# build-torgo-bubble made: sent over SSH to jenkins-gate's flash-bubble, which
+# checks its size and sha256 and runs esptool on torgo.
+#
+#   flash-torgo-bubble <image>
+set -eu
+. "$(dirname "$0")/lib.sh"
+if [ $# -ne 1 ] || [ ! -f "$1" ]; then
+    sed -n '2,6p' "$0" >&2
+    exit 2
+fi
+image=$1
+size=$(wc -c <"$image" | tr -d ' ')
+digest=$(sha256sum "$image" | cut -d ' ' -f 1)
+echo "Flashing $(basename "$image") ($size bytes, sha256 $digest) on $TORGO"
+ssh "$TORGO" jenkins-gate flash-bubble "$digest" "$size" <"$image"

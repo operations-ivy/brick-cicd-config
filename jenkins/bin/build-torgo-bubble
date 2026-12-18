@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Build torgo's speech bubble firmware (operations-ivy/torgo's bubble/, an
+Arduino sketch for the ESP32-C6-Touch-LCD-1.47) from a branch, and put the
+image in an output directory.
+
+    build-torgo-bubble OUT_DIR
+
+BRANCH comes from the environment (the job's parameter; empty: main) and is
+checked strictly: webhooks can set it. Everything else comes from the
+branch's bubble/build.yaml: arduino-cli's version, the ESP32 core, the board
+(FQBN), Waveshare's library repository at a pinned commit, and libraries from
+the Arduino registry. Needs git on PATH and PyYAML.
+
+OUT_DIR gets:
+
+    torgo-bubble.bin   the full image (bootloader, partitions, app): flash at 0x0
+    BUILD-INFO.txt     the commit, the versions, the flash command
+    SHA256SUMS
+"""
+
+import hashlib
+import io
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import urllib.request
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+REPO = "https://github.com/operations-ivy/torgo"
+CLI_RELEASES = "https://github.com/arduino/arduino-cli/releases/download"
+IMAGE = "torgo-bubble.bin"
+
+BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,100}")
+VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+CORE_RE = re.compile(r"[a-z0-9]+:[a-z0-9]+@[0-9]+\.[0-9]+\.[0-9]+")
+FQBN_RE = re.compile(r"[a-z0-9]+:[a-z0-9]+:[a-z0-9]+(:[A-Za-z0-9]+=[A-Za-z0-9_]+(,[A-Za-z0-9]+=[A-Za-z0-9_]+)*)?")
+URL_RE = re.compile(r"https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+")
+COMMIT_RE = re.compile(r"[0-9a-f]{40}")
+PATH_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*")
+LIBRARY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,60}@[0-9]+\.[0-9]+\.[0-9]+")
+# arduino-cli's release archives, by the machine this runs on.
+ARCHIVES = {"x86_64": "Linux_64bit", "aarch64": "Linux_ARM64"}
+
+
+class BuildError(Exception):
+    pass
+
+
+def check(value: object, pattern: re.Pattern, what: str) -> str:
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise BuildError(f"{what} {value!r} isn't allowed (must match {pattern.pattern})")
+    return value
+
+
+def branch(env: Mapping[str, str]) -> str:
+    """The branch to build, checked."""
+    name = env.get("BRANCH", "").strip() or "main"
+    if ".." in name:
+        raise BuildError(f"BRANCH {name!r} isn't allowed")
+    return check(name, BRANCH_RE, "BRANCH")
+
+
+@dataclass(frozen=True)
+class Recipe:
+    """bubble/build.yaml, checked."""
+
+    arduino_cli: str
+    board_manager: str
+    core: str
+    fqbn: str
+    waveshare_repo: str
+    waveshare_commit: str
+    waveshare_libraries: str
+    libraries: tuple[str, ...]
+
+
+def recipe(text: str) -> Recipe:
+    data = yaml.safe_load(text)
+    if not isinstance(data, dict) or not isinstance(data.get("waveshare"), dict):
+        raise BuildError("bubble/build.yaml needs its settings and a waveshare section")
+    waveshare = data["waveshare"]
+    libraries = data.get("libraries") or []
+    if not isinstance(libraries, list):
+        raise BuildError("bubble/build.yaml: libraries is a list of name@version")
+    folder = check(waveshare.get("libraries"), PATH_RE, "waveshare.libraries")
+    if ".." in folder.split("/"):
+        raise BuildError(f"waveshare.libraries {folder!r} isn't allowed")
+    return Recipe(
+        arduino_cli=check(data.get("arduino_cli"), VERSION_RE, "arduino_cli"),
+        board_manager=check(data.get("board_manager"), URL_RE, "board_manager"),
+        core=check(data.get("core"), CORE_RE, "core"),
+        fqbn=check(data.get("fqbn"), FQBN_RE, "fqbn"),
+        waveshare_repo=check(waveshare.get("repo"), URL_RE, "waveshare.repo"),
+        waveshare_commit=check(waveshare.get("commit"), COMMIT_RE, "waveshare.commit"),
+        waveshare_libraries=folder,
+        libraries=tuple(check(library, LIBRARY_RE, "library") for library in libraries),
+    )
+
+
+def run(*cmd: str, cwd: Path | None = None, env: Mapping[str, str] | None = None) -> str:
+    print("+", " ".join(cmd), flush=True)
+    try:
+        return subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, text=True, check=True).stdout
+    except subprocess.CalledProcessError as error:
+        raise BuildError(f"{' '.join([Path(cmd[0]).name, *cmd[1:2]])} failed (exit {error.returncode})") from error
+
+
+def download(url: str) -> bytes:
+    print(f"+ download {url}", flush=True)
+    with urllib.request.urlopen(url, timeout=120) as response:
+        return response.read()
+
+
+def arduino_cli(version: str, work: Path) -> Path:
+    """arduino-cli at `version`, checked against its release's checksums."""
+    archive = ARCHIVES.get(platform.machine())
+    if archive is None:
+        raise BuildError(f"no arduino-cli release for {platform.machine()}")
+    name = f"arduino-cli_{version}_{archive}.tar.gz"
+    sums = download(f"{CLI_RELEASES}/v{version}/arduino-cli_{version}_checksums.txt").decode()
+    wanted = next((line.split()[0] for line in sums.splitlines() if line.endswith(f" {name}")), None)
+    if wanted is None:
+        raise BuildError(f"arduino-cli {version}'s checksums don't list {name}")
+    data = download(f"{CLI_RELEASES}/v{version}/{name}")
+    if hashlib.sha256(data).hexdigest() != wanted:
+        raise BuildError(f"{name} doesn't match its checksum")
+    with tarfile.open(fileobj=io.BytesIO(data)) as bundle:
+        member = bundle.extractfile("arduino-cli")
+        if member is None:
+            raise BuildError(f"{name} has no arduino-cli program")
+        program_data = member.read()
+    tools = work / "arduino-cli"
+    tools.mkdir(parents=True, exist_ok=True)
+    program = tools / "arduino-cli"
+    program.write_bytes(program_data)
+    program.chmod(0o755)
+    return program
+
+
+def fetch(repo: str, ref: str, dest: Path) -> str:
+    """A shallow checkout of one branch or commit; its commit."""
+    dest.mkdir(parents=True)
+    run("git", "init", "--quiet", cwd=dest)
+    run("git", "fetch", "--quiet", "--depth", "1", repo, ref, cwd=dest)
+    run("git", "checkout", "--quiet", "FETCH_HEAD", cwd=dest)
+    return run("git", "rev-parse", "HEAD", cwd=dest).strip()
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def build(name: str, work: Path, out: Path) -> list[Path]:
+    if work.exists():
+        shutil.rmtree(work)
+    torgo = work / "torgo"
+    commit = fetch(REPO, name, torgo)
+    sketch = torgo / "bubble"
+    if not (sketch / "build.yaml").is_file():
+        raise BuildError(f"torgo's {name} has no bubble/build.yaml")
+    settings = recipe((sketch / "build.yaml").read_text())
+
+    waveshare = work / "waveshare"
+    fetch(settings.waveshare_repo, settings.waveshare_commit, waveshare)
+    libraries = waveshare / settings.waveshare_libraries
+    if not libraries.is_dir():
+        raise BuildError(f"Waveshare's repository has no {settings.waveshare_libraries}")
+
+    cli = str(arduino_cli(settings.arduino_cli, work))
+    # Everything arduino-cli downloads stays in the workspace.
+    env = {
+        **os.environ,
+        "ARDUINO_DIRECTORIES_DATA": str(work / "arduino" / "data"),
+        "ARDUINO_DIRECTORIES_DOWNLOADS": str(work / "arduino" / "downloads"),
+        "ARDUINO_DIRECTORIES_USER": str(work / "arduino" / "user"),
+        "ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS": settings.board_manager,
+    }
+    run(cli, "core", "update-index", env=env)
+    run(cli, "core", "install", settings.core, env=env)
+    for library in settings.libraries:
+        run(cli, "lib", "install", library, env=env)
+    built = work / "build"
+    run(cli, "compile", "--fqbn", settings.fqbn, "--libraries", str(libraries),
+        "--output-dir", str(built), "--warnings", "default", str(sketch), env=env)
+    merged = built / "bubble.ino.merged.bin"
+    if not merged.is_file():
+        raise BuildError("the build didn't produce bubble.ino.merged.bin")
+
+    out.mkdir(parents=True, exist_ok=True)
+    image = out / IMAGE
+    shutil.copyfile(merged, image)
+    cli_version = run(cli, "version", env=env).strip()
+    info = out / "BUILD-INFO.txt"
+    info.write_text("\n".join([
+        f"torgo's bubble from {name} ({REPO}/commit/{commit})",
+        f"core: {settings.core}, board: {settings.fqbn}",
+        f"Waveshare's libraries: {settings.waveshare_repo}/tree/{settings.waveshare_commit}/{settings.waveshare_libraries}",
+        f"registry libraries: {', '.join(settings.libraries) or 'none'}",
+        f"built with: {cli_version}",
+        "",
+        f"{image.name}: the full image, flash at 0x0. The job flashes it through torgo",
+        "(jenkins-gate flash-bubble); by hand, with the board on this machine's USB:",
+        "",
+        f"  esptool --chip esp32c6 write-flash 0x0 {image.name}",
+        "",
+    ]))
+    (out / "SHA256SUMS").write_text(f"{sha256(image)}  {image.name}\n")
+    return [image, info, out / "SHA256SUMS"]
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print(__doc__, file=sys.stderr)
+        return 2
+    out = Path(sys.argv[1]).resolve()
+    try:
+        for path in build(branch(os.environ), out.parent / "work", out):
+            print(f"build-torgo-bubble: {path.name}")
+    except BuildError as error:
+        print(f"build-torgo-bubble: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
