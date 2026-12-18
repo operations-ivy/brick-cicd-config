@@ -20,6 +20,8 @@ So the key gets no shell, no port forwarding and no general sudo, only these:
     crictl-rmi <ref>                  remove one of k3s' images
     docker-images                     the local Docker images, repo:tag per line
     docker-rmi <ref>                  remove one local Docker image
+    flash-bubble <sha256> <bytes>     flash torgo's speech bubble (its ESP32 on USB)
+                                      with the firmware image sent on stdin
 
 The callers run "jenkins-gate <command>", so the same call works from the laptop
 (any key) when the gate is installed: through Jenkins' key the forced command
@@ -27,13 +29,17 @@ replaces it and reads the words from SSH_ORIGINAL_COMMAND. Every argument
 must be a plain name; nothing reaches a shell.
 """
 
+import glob
+import hashlib
 import os
 import re
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from typing import BinaryIO
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@:/+-]*")  # fullmatch: no trailing newline
 # repo -> (env file under $HOME, its variable, the deploy unit)
@@ -42,6 +48,14 @@ DEPLOYS = {
     "brick-panel": (".config/brick-panel/env", "BRICK_PANEL_DEPLOY_BRANCH", "brick-panel-deploy.service"),
 }
 BOARD_STATE = "http://127.0.0.1:8765/api/state"
+# torgo's speech bubble: the ESP32-C6's own USB serial port, and the esptool
+# in zaphod's venv on torgo (~/esp-tools). The image is the whole 4 MB flash.
+BUBBLE_PORTS = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*-if00"
+ESPTOOL = "esp-tools/bin/esptool"
+BUBBLE_IMAGE_MAX = 4 * 1024 * 1024
+ESP_IMAGE_MAGIC = 0xE9  # every ESP32 image's first byte
+SHA256 = re.compile(r"[0-9a-f]{64}")
+BYTES = re.compile(r"[0-9]+")
 # Through Jenkins' key the commands are found on this PATH only, whatever the
 # environment says.
 SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -115,6 +129,13 @@ def plan(words: list[str]) -> Action:
             if repo not in DEPLOYS:
                 raise Refused(f"no deploy for {repo}")
             return lambda home: deploy(repo, branch, home)
+        case "flash-bubble":
+            digest, size = names(args, 2)
+            if not SHA256.fullmatch(digest):
+                raise Refused("flash-bubble needs the image's sha256, in hex")
+            if not BYTES.fullmatch(size) or not 0 < int(size) <= BUBBLE_IMAGE_MAX:
+                raise Refused(f"flash-bubble takes an image of 1 to {BUBBLE_IMAGE_MAX} bytes")
+            return lambda home: flash_bubble(digest, int(size), home, sys.stdin.buffer)
         case "busy":
             if not args:
                 raise Refused("busy needs proc:<name> or unit:<name>")
@@ -168,6 +189,34 @@ def busy(args: list[str]) -> int:
         if hit:
             print(f"{'running' if kind == 'proc' else 'active'}: {name}", flush=True)
     return 0
+
+
+def bubble_image_problem(image: bytes, digest: str, size: int) -> str | None:
+    """What's wrong with an image sent to flash-bubble, if anything."""
+    if len(image) != size:
+        return f"got {len(image)} bytes, not {size}"
+    if hashlib.sha256(image).hexdigest() != digest:
+        return "the image doesn't match its sha256"
+    if image[0] != ESP_IMAGE_MAGIC:
+        return "that isn't an ESP32 image"
+    return None
+
+
+def flash_bubble(digest: str, size: int, home: Path, source: BinaryIO) -> int:
+    """Read the image from `source` (stdin), check it, and flash it to the bubble at 0x0."""
+    image = source.read(size + 1)  # one more, to catch an image that's too long
+    ports = glob.glob(BUBBLE_PORTS)
+    problem = bubble_image_problem(image, digest, size)
+    if problem is None and len(ports) != 1:
+        problem = f"expected one bubble on USB, found {len(ports)}"
+    if problem is not None:
+        print(f"jenkins-gate: flash-bubble: {problem}", file=sys.stderr)
+        return 1
+    with tempfile.NamedTemporaryFile(prefix="torgo-bubble-", suffix=".bin") as staged:
+        staged.write(image)
+        staged.flush()
+        return subprocess.run([str(home / ESPTOOL), "--chip", "esp32c6", "--port", ports[0],
+                               "write-flash", "0x0", staged.name]).returncode
 
 
 def main(argv: list[str]) -> int:

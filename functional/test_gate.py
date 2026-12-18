@@ -1,6 +1,8 @@
 """jenkins/gate/jenkins_gate.py: what Jenkins' key may run on a host, and
 nothing else (#133)."""
 
+import hashlib
+import io
 import os
 import shutil
 import stat
@@ -197,6 +199,65 @@ class SetupHost(unittest.TestCase):
         self.assertEqual(self.keys.read_text().splitlines(), [
             "ssh-ed25519 AAAAmine me@laptop",
             'command="/usr/local/bin/jenkins-gate",restrict ssh-ed25519 AAAAnew jenkins@brick'])
+
+
+class FlashBubble(unittest.TestCase):
+    """flash-bubble: torgo's speech bubble, from an image sent on stdin."""
+
+    IMAGE = b"\xe9" + b"\x00" * 99
+    DIGEST = hashlib.sha256(IMAGE).hexdigest()
+    PORT = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_00:00:00:00:00:01-if00"
+
+    def flash(self, image: bytes, digest: str | None = None, size: int | None = None,
+              ports: tuple[str, ...] = (PORT,)):
+        run = mock.Mock(return_value=mock.Mock(returncode=0))
+        with (mock.patch.object(gate.glob, "glob", return_value=list(ports)) as found,
+              mock.patch.object(gate.subprocess, "run", run)):
+            status = gate.flash_bubble(digest or hashlib.sha256(image).hexdigest(),
+                                       len(image) if size is None else size,
+                                       Path("/home/zaphod"), io.BytesIO(image))
+        found.assert_called_once_with(gate.BUBBLE_PORTS)
+        return status, [call.args[0] for call in run.call_args_list]
+
+    def test_the_request(self):
+        action = gate.plan(f"jenkins-gate flash-bubble {self.DIGEST} 100".split())
+        self.assertTrue(callable(action))
+
+    def test_odd_requests_are_refused(self):
+        for request in ("flash-bubble", f"flash-bubble {self.DIGEST}", "flash-bubble abc 100",
+                        f"flash-bubble {self.DIGEST.upper()} 100", f"flash-bubble {self.DIGEST} 0",
+                        f"flash-bubble {self.DIGEST} -1", f"flash-bubble {self.DIGEST} 1e3",
+                        f"flash-bubble {self.DIGEST} 1\u00b2",
+                        f"flash-bubble {self.DIGEST} {gate.BUBBLE_IMAGE_MAX + 1}",
+                        f"flash-bubble {self.DIGEST} 100 /dev/ttyACM0"):
+            with self.subTest(request), self.assertRaises(gate.Refused):
+                gate.plan(request.split())
+
+    def test_a_good_image_is_flashed_at_0x0_through_the_one_bubble(self):
+        status, commands = self.flash(self.IMAGE)
+        self.assertEqual(status, 0)
+        ((program, *args),) = commands
+        self.assertEqual(program, "/home/zaphod/esp-tools/bin/esptool")
+        self.assertEqual(args[:5], ["--chip", "esp32c6", "--port", self.PORT, "write-flash"])
+        self.assertEqual(args[5], "0x0")
+        self.assertFalse(Path(args[6]).exists())  # the staged copy is gone afterwards
+
+    def test_a_bad_image_flashes_nothing(self):
+        cases = {
+            "short": (self.IMAGE[:-1], self.DIGEST, 100),
+            "long": (self.IMAGE + b"x", self.DIGEST, 100),
+            "wrong sha256": (self.IMAGE, "0" * 64, 100),
+            "not an ESP32 image": (b"\x00" * 100, None, None),
+        }
+        for name, (image, digest, size) in cases.items():
+            with self.subTest(name):
+                status, commands = self.flash(image, digest, size)
+                self.assertEqual((status, commands), (1, []))
+
+    def test_no_bubble_or_two_flashes_nothing(self):
+        for ports in ((), (self.PORT, self.PORT.replace("00:01-if00", "00:02-if00"))):
+            with self.subTest(ports=ports):
+                self.assertEqual(self.flash(self.IMAGE, ports=ports), (1, []))
 
 
 class Callers(unittest.TestCase):

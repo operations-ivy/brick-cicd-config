@@ -10,6 +10,8 @@ BRICK_SERVER=${BRICK_SERVER:-brickronomicon}
 BRICK9000=${BRICK9000:-brick9000}
 # brick1982, the touchscreen (the neon panel, operations-ivy/brick-panel).
 BRICK1982=${BRICK1982:-brick1982}
+# torgo, the pocket AI trial (operations-ivy/torgo): its speech bubble is on its USB.
+TORGO=${TORGO:-torgo}
 # The local clones mirror-repos keeps: in Jenkins' home, or wherever the
 # caller says (brick9000's brick-mirror.timer keeps its own).
 MIRRORS=${MIRRORS:-${JENKINS_HOME:-/var/jenkins_home}/mirrors}
