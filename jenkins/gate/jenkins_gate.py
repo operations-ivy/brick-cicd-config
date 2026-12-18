@@ -37,6 +37,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO
@@ -52,6 +53,10 @@ BOARD_STATE = "http://127.0.0.1:8765/api/state"
 # in zaphod's venv on torgo (~/esp-tools). The image is the whole 4 MB flash.
 BUBBLE_PORTS = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*-if00"
 ESPTOOL = "esp-tools/bin/esptool"
+# While it flashes, torgo's daemon lets go of the bubble's port (two readers
+# would split esptool's bytes): it watches for this, under the same $HOME.
+FLASHING = ".cache/torgo/bubble-flashing"
+LET_GO_SECONDS = 2.0
 BUBBLE_IMAGE_MAX = 4 * 1024 * 1024
 ESP_IMAGE_MAGIC = 0xE9  # every ESP32 image's first byte
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -212,11 +217,18 @@ def flash_bubble(digest: str, size: int, home: Path, source: BinaryIO) -> int:
     if problem is not None:
         print(f"jenkins-gate: flash-bubble: {problem}", file=sys.stderr)
         return 1
-    with tempfile.NamedTemporaryFile(prefix="torgo-bubble-", suffix=".bin") as staged:
-        staged.write(image)
-        staged.flush()
-        return subprocess.run([str(home / ESPTOOL), "--chip", "esp32c6", "--port", ports[0],
-                               "write-flash", "0x0", staged.name]).returncode
+    marker = home / FLASHING
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+    try:
+        time.sleep(LET_GO_SECONDS)  # torgo's daemon notices and closes the port
+        with tempfile.NamedTemporaryFile(prefix="torgo-bubble-", suffix=".bin") as staged:
+            staged.write(image)
+            staged.flush()
+            return subprocess.run([str(home / ESPTOOL), "--chip", "esp32c6", "--port", ports[0],
+                                   "write-flash", "0x0", staged.name]).returncode
+    finally:
+        marker.unlink(missing_ok=True)
 
 
 def main(argv: list[str]) -> int:

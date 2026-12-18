@@ -208,15 +208,27 @@ class FlashBubble(unittest.TestCase):
     DIGEST = hashlib.sha256(IMAGE).hexdigest()
     PORT = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_00:00:00:00:00:01-if00"
 
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home)
+        self.marker_while_flashing: list[bool] = []
+
     def flash(self, image: bytes, digest: str | None = None, size: int | None = None,
               ports: tuple[str, ...] = (PORT,)):
-        run = mock.Mock(return_value=mock.Mock(returncode=0))
+        def esptool(command):
+            self.marker_while_flashing.append((self.home / gate.FLASHING).exists())
+            return mock.Mock(returncode=0)
+
+        run = mock.Mock(side_effect=esptool)
         with (mock.patch.object(gate.glob, "glob", return_value=list(ports)) as found,
-              mock.patch.object(gate.subprocess, "run", run)):
+              mock.patch.object(gate.subprocess, "run", run),
+              mock.patch.object(gate.time, "sleep") as waited):
             status = gate.flash_bubble(digest or hashlib.sha256(image).hexdigest(),
                                        len(image) if size is None else size,
-                                       Path("/home/zaphod"), io.BytesIO(image))
+                                       self.home, io.BytesIO(image))
         found.assert_called_once_with(gate.BUBBLE_PORTS)
+        if run.called:
+            waited.assert_called_once_with(gate.LET_GO_SECONDS)
         return status, [call.args[0] for call in run.call_args_list]
 
     def test_the_request(self):
@@ -237,10 +249,21 @@ class FlashBubble(unittest.TestCase):
         status, commands = self.flash(self.IMAGE)
         self.assertEqual(status, 0)
         ((program, *args),) = commands
-        self.assertEqual(program, "/home/zaphod/esp-tools/bin/esptool")
+        self.assertEqual(program, str(self.home / "esp-tools/bin/esptool"))
         self.assertEqual(args[:5], ["--chip", "esp32c6", "--port", self.PORT, "write-flash"])
         self.assertEqual(args[5], "0x0")
         self.assertFalse(Path(args[6]).exists())  # the staged copy is gone afterwards
+        # torgo's daemon is told to let go of the port while esptool has it, and no longer.
+        self.assertEqual(self.marker_while_flashing, [True])
+        self.assertFalse((self.home / gate.FLASHING).exists())
+
+    def test_a_failed_flash_still_takes_the_marker_away(self):
+        with (mock.patch.object(gate.glob, "glob", return_value=[self.PORT]),
+              mock.patch.object(gate.subprocess, "run", side_effect=OSError("no esptool")),
+              mock.patch.object(gate.time, "sleep")):
+            with self.assertRaises(OSError):
+                gate.flash_bubble(self.DIGEST, 100, self.home, io.BytesIO(self.IMAGE))
+        self.assertFalse((self.home / gate.FLASHING).exists())
 
     def test_a_bad_image_flashes_nothing(self):
         cases = {
