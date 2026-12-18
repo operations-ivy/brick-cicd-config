@@ -88,10 +88,13 @@ class FakeWorld:
                 return ""
         raise AssertionError(f"unexpected command: {cmd}")
 
+    RELEASE = "https://github.com/arduino/arduino-cli/releases/download/v1.6.1"
+
     def download(self, url):
-        if url.endswith("_checksums.txt"):
+        # The release's real asset names (gh api repos/arduino/arduino-cli/releases/tags/v1.6.1).
+        if url == f"{self.RELEASE}/1.6.1-checksums.txt":
             return f"{self.checksum}  arduino-cli_1.6.1_Linux_64bit.tar.gz\n".encode()
-        if url.endswith("_Linux_64bit.tar.gz"):
+        if url == f"{self.RELEASE}/arduino-cli_1.6.1_Linux_64bit.tar.gz":
             return self.archive
         raise AssertionError(f"unexpected download: {url}")
 

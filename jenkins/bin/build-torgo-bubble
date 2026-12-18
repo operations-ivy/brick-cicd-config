@@ -125,7 +125,7 @@ def arduino_cli(version: str, work: Path) -> Path:
     if archive is None:
         raise BuildError(f"no arduino-cli release for {platform.machine()}")
     name = f"arduino-cli_{version}_{archive}.tar.gz"
-    sums = download(f"{CLI_RELEASES}/v{version}/arduino-cli_{version}_checksums.txt").decode()
+    sums = download(f"{CLI_RELEASES}/v{version}/{version}-checksums.txt").decode()
     wanted = next((line.split()[0] for line in sums.splitlines() if line.endswith(f" {name}")), None)
     if wanted is None:
         raise BuildError(f"arduino-cli {version}'s checksums don't list {name}")
