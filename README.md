@@ -179,7 +179,8 @@ what the jobs do: `true`, `deploy <repo> <branch>`, `is-active`,
 `board-state`, `busy`, `pause`, `poweroff`, `crictl-images`/`crictl-rmi`
 (the k3s nodes), `docker-images`/`docker-rmi` (brick9000) and
 `flash-bubble <sha256> <bytes>` (torgo: the image on stdin, checked, then
-esptool on the bubble's own USB port), each argument a plain name; anything
+esptool on the bubble's own USB port, with `~/.cache/torgo/bubble-flashing`
+in place meanwhile so torgo's daemon lets go of the port), each argument a plain name; anything
 else is refused (exit 126). So no shell, no port
 forwarding, no general `sudo`, and k3s' admin kubeconfig isn't reachable with
 it (the jobs use their ServiceAccount). The callers run `jenkins-gate
