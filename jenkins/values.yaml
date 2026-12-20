@@ -19,7 +19,7 @@ controller:
   image:
     registry: docker.io
     repository: whitepatrick/brick-jenkins
-    tag: "2.580.1-06be322457f4"
+    tag: "2.580.1-0a9f17a64fee"
     pullPolicy: IfNotPresent
   # The chart's own plugin download would need the internet on every start;
   # the image has them instead. overwritePlugins clears the home's plugins on
@@ -160,8 +160,8 @@ persistence:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 
 # What the maintenance jobs do to the cluster, as the jenkins ServiceAccount:
-# wigle-sync-now and chuck-importer each start a Job from a (suspended, for
-# the importer) CronJob, overriding its parameters. Both wait and read logs.
+# wigle-sync-now starts a Job from its CronJob, overriding its parameters,
+# then waits and reads logs.
 extraObjects:
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
@@ -183,34 +183,6 @@ extraObjects:
     metadata:
       name: jenkins-jobs
       namespace: wigle
-    roleRef:
-      apiGroup: rbac.authorization.k8s.io
-      kind: Role
-      name: jenkins-jobs
-    subjects:
-      - kind: ServiceAccount
-        name: jenkins
-        namespace: jenkins
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: Role
-    metadata:
-      name: jenkins-jobs
-      namespace: chuck
-    rules:
-      - apiGroups: [batch]
-        resources: [cronjobs]
-        verbs: [get]
-      - apiGroups: [batch]
-        resources: [jobs]
-        verbs: [get, list, watch, create, patch, delete]
-      - apiGroups: [""]
-        resources: [pods, pods/log]
-        verbs: [get, list, watch]
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: RoleBinding
-    metadata:
-      name: jenkins-jobs
-      namespace: chuck
     roleRef:
       apiGroup: rbac.authorization.k8s.io
       kind: Role

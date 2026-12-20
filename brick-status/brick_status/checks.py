@@ -165,7 +165,7 @@ def cluster_checks(prom: Prometheus, internet: bool = True) -> list[Check]:
         checks.append(Check("cluster", f"{m['namespace']}/{m['pod']}", WARN,
                             f"{m['reason']}, internet down" if offline_pod else m["reason"]))
 
-    # A finished Job's pod (the chuck importer) stays behind until the Job is
+    # A finished Job's pod (wigle-sync-now, say) stays behind until the Job is
     # deleted, and Prometheus keeps trying to scrape it; it isn't down, it's done.
     hosts = {m["instance"]: m.get("nodename", "") for m, _ in prom.query("node_uname_info")} if maint else {}
     down = prom.query('up == 0 unless on (namespace, pod) '
