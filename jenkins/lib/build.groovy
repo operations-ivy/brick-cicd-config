@@ -23,8 +23,6 @@ def brickImages() {
     return [
         'whitepatrick/wigle-sync':    [repo: 'wigle-sync', dockerfile: 'Dockerfile'],
         'whitepatrick/wigle-console': [repo: 'wigle-sync', dockerfile: 'Dockerfile.web'],
-        'whitepatrick/joke-reader':   [repo: 'chucks-wisdom', dockerfile: 'Dockerfile.web'],
-        'whitepatrick/joke-importer': [repo: 'chucks-wisdom', dockerfile: 'Dockerfile.db'],
         'whitepatrick/overwatch':     [repo: 'overwatch', dockerfile: 'Dockerfile'],
         'whitepatrick/presto-photos': [repo: 'presto', dockerfile: 'Dockerfile'],
         'whitepatrick/brick-games':   [repo: 'brick-games', dockerfile: 'Dockerfile'],

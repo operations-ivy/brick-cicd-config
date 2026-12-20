@@ -1590,8 +1590,7 @@ class JenkinsJobsTest(unittest.TestCase):
                        "org.opencontainers.image.source="):
             self.assertIn(needle, lib)
         images = set(re.findall(r"'(whitepatrick/[\w-]+)':", lib))
-        self.assertEqual(images, {"whitepatrick/wigle-sync", "whitepatrick/wigle-console", "whitepatrick/joke-reader",
-                                  "whitepatrick/joke-importer", "whitepatrick/overwatch",
+        self.assertEqual(images, {"whitepatrick/wigle-sync", "whitepatrick/wigle-console", "whitepatrick/overwatch",
                                   "whitepatrick/presto-photos", "whitepatrick/brick-games", "whitepatrick/lidlesseye-watch",
                                   "whitepatrick/ha-shopping", "whitepatrick/notify-bridge",
                                   "whitepatrick/torgo-gateway", "whitepatrick/brick-jenkins"})
