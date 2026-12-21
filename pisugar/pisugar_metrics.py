@@ -85,9 +85,11 @@ def ask(question: str, address: str = ADDRESS, timeout: float = 2.0) -> str:
 
 def parse_number(value: str | None, low: float, high: float) -> float | None:
     """A float in [low, high], or None for anything else."""
+    if value is None:
+        return None
     try:
-        number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+        number = float(value)
+    except ValueError:
         return None
     return number if low <= number <= high else None
 
@@ -98,16 +100,22 @@ def parse_flag(value: str | None) -> bool | None:
 
 def parse_offset(value: str | None, now: datetime) -> float | None:
     """Seconds the RTC is ahead of the system clock (negative: behind)."""
+    if value is None:
+        return None
     try:
-        rtc = datetime.fromisoformat(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+        rtc = datetime.fromisoformat(value)
+    except ValueError:
         return None
     if rtc.tzinfo is None:
         return None
     return round((rtc - now).total_seconds(), 1)
 
 
-def poll(asker: Asker = ask, now: Callable[[], datetime] = lambda: datetime.now().astimezone()) -> Reading:
+def local_now() -> datetime:
+    return datetime.now().astimezone()
+
+
+def poll(asker: Asker = ask, now: Callable[[], datetime] = local_now) -> Reading:
     answers: dict[str, str] = {}
     for question in QUESTIONS:
         try:
@@ -160,7 +168,7 @@ def write_atomic(path: Path, text: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description="A PiSugar battery's readings as metrics.")
     parser.add_argument("--once", action="store_true", help="one poll, printed, nothing written")
     parser.add_argument("--every", type=float, default=EVERY, help="seconds between polls")
     args = parser.parse_args(argv)
@@ -173,7 +181,8 @@ def main(argv: list[str] | None = None) -> int:
         started = time.monotonic()
         reading = poll()
         if reading.up != was_up:
-            log.info("pisugar: %s", f"{reading.model or 'PiSugar'} answering" if reading.up else "not answering")
+            message = f"{reading.model or 'PiSugar'} answering" if reading.up else "not answering"
+            log.info("pisugar: %s", message)
             was_up = reading.up
         try:
             write_atomic(TEXTFILE, render(reading, time.time()))

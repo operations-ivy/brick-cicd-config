@@ -23,7 +23,7 @@ TORGO = {
 }
 
 
-def asker_from(answers: dict[str, str]):
+def asker_from(answers: dict[str, str]) -> metrics.Asker:
     def asker(question: str) -> str:
         if question not in answers:
             raise ValueError(f"no answer for {question}")
