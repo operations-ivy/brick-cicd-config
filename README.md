@@ -21,6 +21,7 @@ shows how that's going.
 | `brick2000`, `brick666`, `brick420` (hosts, k3s nodes in Pironman cases) | `pironman/`: the case LEDs in the theme's accents, in step on all three; pironman5 kept quiet | Case hardware, driven from the host like bricktop's hub |
 | `bricktop` (host, a k3s worker) | `bricktop-hub`: the NZXT hub's fan curve, the HUE 2 strip's colour by the board's state, hub metrics | Cooling has to work when the cluster doesn't (boot, k3s down) |
 | `brick1982` (host) | 7" touchscreen: the neon panel (operations-ivy/brick-panel) or LCARS (operations-ivy/rpi_lcars); host tooling from here | Needs the screen; left the cluster 2026-10-14 to become a wall display |
+| Any Pi on a PiSugar battery (torgo; brick69 has wigle-sync's own) | `pisugar/`: the battery's readings as metrics, node-exporter on localhost and vmagent shipping them to the cluster's Prometheus, queued on disk while away | The battery is on the Pi's I2C bus, and a Pi on a battery leaves Wi-Fi |
 | `lidlesseye` (host) | The OctoCam (a Pi Zero W and its camera): MediaMTX streams it (`lidlesseye/`: RTSP :8554, WebRTC :8889, HLS :8888, metrics :9998) and node-exporter; `sh lidlesseye/install.sh` on the Pi sets it up (it asks for sudo). The cluster takes the snapshots (brick-k8s-config's `cameras/`) | The camera; a Zero W only encodes, in hardware |
 
 ### brick9000 is not a cluster node
@@ -1308,6 +1309,7 @@ format, and brick-retro imports it from the same checkout.
 | brick9000's Wi-Fi watchdog (`brick9000/wifi-watchdog`, every 5 minutes) | textfile collector | `brick_wifi_watchdog_*`: seconds since `wlan0` last received a broadcast, re-activations (brcmfmac loses the group key: unicast works, broadcasts and so ARP requests don't, 2026-11-07), NetworkManager restarts |
 | brick1982 itself | node-exporter on `:9100` (`brick1982/install.sh`; systemd units too) | `node_*` |
 | Caddy | `brick9000:9180/metrics` | `caddy_*`, per name |
+| A PiSugar's battery (`pisugar/`) | vmagent on the Pi remote-writes its node-exporter (textfile `pisugar.prom`) | `pisugar_*`: up, model, level, voltage, charging, plugged in, charging allowed, safe-shutdown level, RTC offset; torgo adds `torgo_face_*` and `torgo_bubble_connected` |
 
 The textfile directory is `/var/lib/node-exporter-textfile` on both hosts,
 like the cluster's DaemonSet. brick1982 has its own node-exporter too (the
@@ -1316,6 +1318,43 @@ same install as brick9000's, `brick1982/install.sh`), scraped as
 strip only uses the cluster's node-exporter
 (`job="node-exporter"`): brick9000, brick1982 and brick69 are scraped too,
 but aren't nodes.
+
+## PiSugar batteries
+
+`pisugar/` measures any Pi that runs on a PiSugar, so a battery's life can be
+followed over weeks: how fast it drains, how long a full charge lasts, and,
+for torgo, what it was doing meanwhile. On the Pi, from a copy of the folder
+(pisugar-server already installed):
+
+    git archive HEAD pisugar | ssh <pi> 'tar -x -C /tmp'
+    ssh -t <pi> 'sudo sh /tmp/pisugar/install.sh <host> [writer]'
+
+- `pisugar_metrics.py` asks pisugar-server every 30 s (TCP 127.0.0.1:8423;
+  `PISUGAR_ADDRESS=/path.sock` for a Unix socket, which also needs
+  `PrivateTmp=no` in a drop-in when it's under /tmp) and writes `pisugar.prom`
+  to `/run/node-exporter-textfile` (tmpfs, so no SD card wear). A question an
+  older model can't answer leaves that metric out.
+- node-exporter listens on 127.0.0.1:9100 only. `[writer]` joins the
+  `node-textfile` group so its own programs can write textfiles too (torgo:
+  `zaphod`, for torgo-face's `torgo.prom`).
+- vmagent (Debian's `victoria-metrics` package, its database masked) scrapes
+  both every 30 s with `instance=<host>` and remote-writes to
+  `prometheus.brick.nozdormu.cloud`, as brick69's does. Off Wi-Fi it queues
+  on disk (`/var/lib/vmagent`, up to 512 MB, its minimum) and sends once back;
+  Prometheus takes samples up to 24 h old.
+- brick-k8s-config's `brick-long-term` rules keep 90 days in
+  VictoriaMetrics: `brick:battery_percent:avg5m`, `brick:battery_volts:avg5m`,
+  `brick:battery_plugged:max5m`, `brick:battery_drain_percent_per_hour:30m`
+  and `brick:torgo_face_state:avg5m`, per `instance`. They read brick69's
+  older `pi_battery_*` names too. Samples sent late, after a stretch off
+  Wi-Fi, miss those rules: they're only in Prometheus' 72 h.
+- The "Brick batteries" dashboard (`dashboards/brick-batteries-dashboard.yaml`,
+  uid `brick-batteries`) shows each Pi's charge now, drain and time left,
+  hours from a full charge over the time range, and torgo's states.
+
+pisugar-server's level is its estimate from the voltage, and its current
+reading is 0 on a PiSugar 3, so draw is the slope of the level; short
+stretches are noisy.
 
 ## Making changes
 

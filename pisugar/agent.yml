@@ -1,0 +1,15 @@
+# vmagent's scrape config (install.sh puts the host's name in for INSTANCE):
+# the local node-exporter, with pisugar-metrics' readings and any other
+# textfile, and vmagent itself (vmagent_remotewrite_pending_data_bytes is the
+# backlog waiting for Wi-Fi).
+global:
+  scrape_interval: 30s
+scrape_configs:
+  - job_name: INSTANCE-node
+    static_configs:
+      - targets: ["127.0.0.1:9100"]
+        labels: {instance: INSTANCE, node: INSTANCE}
+  - job_name: INSTANCE-vmagent
+    static_configs:
+      - targets: ["127.0.0.1:8429"]
+        labels: {instance: INSTANCE, node: INSTANCE}

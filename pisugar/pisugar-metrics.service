@@ -1,0 +1,20 @@
+# The PiSugar's readings for node-exporter's textfile collector
+# (pisugar_metrics.py; install.sh).
+[Unit]
+Description=pisugar-metrics: the PiSugar battery's readings for Prometheus
+After=pisugar-server.service
+Wants=pisugar-server.service
+
+[Service]
+DynamicUser=yes
+SupplementaryGroups=node-textfile
+# DynamicUser makes the rest of the file system read-only to it.
+ReadWritePaths=/run/node-exporter-textfile
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /usr/local/lib/pisugar-metrics/pisugar_metrics.py
+Restart=always
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
