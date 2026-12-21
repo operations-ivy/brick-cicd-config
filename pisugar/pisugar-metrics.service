@@ -8,6 +8,8 @@ Wants=pisugar-server.service
 [Service]
 DynamicUser=yes
 SupplementaryGroups=node-textfile
+# DynamicUser makes the rest of the file system read-only to it.
+ReadWritePaths=/run/node-exporter-textfile
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/python3 /usr/local/lib/pisugar-metrics/pisugar_metrics.py
 Restart=always

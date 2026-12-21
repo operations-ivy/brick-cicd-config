@@ -175,7 +175,10 @@ def main(argv: list[str] | None = None) -> int:
         if reading.up != was_up:
             log.info("pisugar: %s", f"{reading.model or 'PiSugar'} answering" if reading.up else "not answering")
             was_up = reading.up
-        write_atomic(TEXTFILE, render(reading, time.time()))
+        try:
+            write_atomic(TEXTFILE, render(reading, time.time()))
+        except OSError as error:  # the directory gone or read-only: say so, keep polling
+            log.warning("can't write %s: %s", TEXTFILE, error)
         time.sleep(max(1.0, args.every - (time.monotonic() - started)))
 
 

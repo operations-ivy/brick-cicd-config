@@ -1340,7 +1340,7 @@ for torgo, what it was doing meanwhile. On the Pi, from a copy of the folder
 - vmagent (Debian's `victoria-metrics` package, its database masked) scrapes
   both every 30 s with `instance=<host>` and remote-writes to
   `prometheus.brick.nozdormu.cloud`, as brick69's does. Off Wi-Fi it queues
-  on disk (`/var/lib/vmagent`, up to 256 MB) and sends once back;
+  on disk (`/var/lib/vmagent`, up to 512 MB, its minimum) and sends once back;
   Prometheus takes samples up to 24 h old.
 - brick-k8s-config's `brick-long-term` rules keep 90 days in
   VictoriaMetrics: `brick:battery_percent:avg5m`, `brick:battery_volts:avg5m`,
