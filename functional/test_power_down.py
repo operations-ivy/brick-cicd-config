@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -108,7 +109,7 @@ class PowerDown(unittest.TestCase):
 
     def test_the_job_offers_exactly_the_hosts_the_script_takes(self):
         job = (ROOT / "jenkins/jobs/power-down.groovy").read_text()
-        offered = next(line for line in job.splitlines() if line.startswith("// choice NODE=")).split("=", 1)[1].split()[0]
+        offered = re.search(r"^// choice NODE=(\S+)", job, re.MULTILINE)[1]
         self.assertEqual(set(offered.split(",")), set(pd.HOSTS))
 
     def test_a_renamed_node_is_drained_by_its_new_name(self):
