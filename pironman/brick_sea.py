@@ -1,8 +1,8 @@
 """An ocean across the three Pironman cases' OLEDs, its waves the cluster's health.
 
-The cases stand left to right brick420, brick2000, brick666 (homelab-context
+The cases stand left to right brick420, brick2000, sprawl-worker-1 (homelab-context
 docs/hosts.md), and each OLED is a 128x64 window onto one sea that runs
-across all three: a wave rolls in on brick420 and out past brick666. Like
+across all three: a wave rolls in on brick420 and out past sprawl-worker-1. Like
 the LEDs (brick_neon_leds.py), every frame is a function of the wall clock
 and the nodes are NTP-synced, so the wave crosses from case to case without
 the nodes talking to each other.
@@ -54,8 +54,7 @@ from pathlib import Path
 
 W, H = 128, 64
 GAP = 64  # virtual pixels between two cases' screens, so the wave keeps its speed through the gap
-CASES = ("brick420", "brick2000", "brick666")  # left to right as you face them
-RENAMED = {"sprawl-worker-1": "brick666"}  # new host name -> its place in CASES
+CASES = ("brick420", "brick2000", "sprawl-worker-1")  # left to right as you face them
 SPAN = len(CASES) * W + (len(CASES) - 1) * GAP
 CYCLE_S = 12.0
 FPS = 20
@@ -80,7 +79,7 @@ QUERIES = {
 I2C_DEV = "/dev/i2c-1"
 I2C_ADDR = 0x3C
 I2C_SLAVE = 0x0703
-# SSD1306 128x64 setup, as pironman5 sends it, at full contrast (hosts.md, brick666).
+# SSD1306 128x64 setup, as pironman5 sends it, at full contrast (hosts.md, sprawl-worker-1).
 INIT = bytes((
     0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14,
     0x20, 0x00, 0xA1, 0xC8, 0xDA, 0x12, 0x81, 0xFF, 0xD9, 0xF1,
@@ -303,8 +302,7 @@ class Oled:
 
 
 def which_case(hostname: str) -> int:
-    host = hostname.split(".")[0]
-    name = RENAMED.get(host, host)
+    name = hostname.split(".")[0]
     if name not in CASES:
         raise ValueError(f"{name} isn't one of the cases {CASES}")
     return CASES.index(name)
