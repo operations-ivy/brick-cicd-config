@@ -53,9 +53,15 @@
   /* Header: the wordmark, then the one-line summary. */
   header { display: flex; align-items: baseline; gap: 0.7em; padding: 0.25em 0.8em 0.2em;
            border-bottom: 2px solid var(--edge); background: rgba(4,5,10,0.85); white-space: nowrap; overflow: hidden; min-width: 0; }
-  .logo { font-size: 1.7em; color: var(--cyan); letter-spacing: 0.04em; position: relative;
-          text-shadow: 0.06em 0 var(--magenta), -0.06em 0 var(--cyan), 0 0 0.3em var(--cyan); }
+  /* Two lines in the box the one-line BRICK//NET filled (4.4em by 1.05em). The
+     blank ::before keeps that line's height and baseline, so the rest of the
+     header doesn't move. */
+  .logo { font-size: 1.7em; width: 4.4em; flex: none; position: relative; color: var(--cyan); }
+  .logo::before { content: "\00a0"; }
+  .logo span { position: absolute; left: 0; top: 0; font-size: 0.905em; line-height: 0.7; letter-spacing: 0.04em;
+               text-shadow: 0.06em 0 var(--magenta), -0.06em 0 var(--cyan), 0 0 0.3em var(--cyan); }
   .logo b { color: var(--magenta); font-weight: 400; }
+  .logo small { position: absolute; left: 0; bottom: 0; font-size: 0.5em; line-height: 0.8; color: var(--text); }
   body.alarm .logo { animation: glitch 2.4s steps(1) infinite; }
   @keyframes glitch { 0%, 92% { transform: none; } 93% { transform: translateX(0.08em) skewX(-8deg); }
                       95% { transform: translateX(-0.06em); clip-path: inset(30% 0 40% 0); } 97% { transform: none; } }
@@ -300,7 +306,7 @@
 </head>
 <body>
 <header>
-  <span class="logo">BRICK<b>//</b>NET</span>
+  <div class="logo"><span>SPRAWL<b>//</b>NET</span><small>ono-sendai-1</small></div>
   <span class="summary" id="summary"></span>
   <span class="spacer"></span>
   <span class="pill unknown" id="display-off" hidden>DISPLAY OFF</span>
