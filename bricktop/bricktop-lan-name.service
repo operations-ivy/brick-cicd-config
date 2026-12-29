@@ -14,7 +14,8 @@ ConditionHost=!bricktop
 ExecStart=/bin/sh /usr/local/lib/bricktop-hub/bricktop-lan-name
 Restart=always
 RestartSec=10
-DynamicUser=yes
+# Not DynamicUser: D-Bus refuses a user it cannot look up.
+User=avahi
 
 [Install]
 WantedBy=multi-user.target
