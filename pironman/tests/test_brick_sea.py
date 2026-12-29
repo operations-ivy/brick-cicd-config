@@ -184,8 +184,7 @@ class Install(unittest.TestCase):
         self.assertFalse(sea.disable_pironman5_oled(path))
 
     def test_each_case_knows_its_place(self):
-        self.assertEqual([sea.which_case(h) for h in ("brick420", "brick2000.lan", "brick666")], [0, 1, 2])
-        self.assertEqual(sea.which_case("sprawl-worker-1"), sea.which_case("brick666"))  # renamed, same case
+        self.assertEqual([sea.which_case(h) for h in ("brick420", "brick2000.lan", "sprawl-worker-1")], [0, 1, 2])
         with self.assertRaises(ValueError):
             sea.which_case("bricktop")
 

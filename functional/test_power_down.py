@@ -112,11 +112,6 @@ class PowerDown(unittest.TestCase):
         offered = re.search(r"^// choice NODE=(\S+)", job, re.MULTILINE)[1]
         self.assertEqual(set(offered.split(",")), set(pd.HOSTS))
 
-    def test_a_renamed_node_is_drained_by_its_new_name(self):
-        error, _ = self.go(NODE="sprawl-worker-1")
-        self.assertIsNone(error)
-        self.assertIn("kubectl cordon sprawl-worker-1", self.changes())
-
     def test_the_control_plane_and_unknown_nodes_are_refused(self):
         self.assertIn("control plane", self.go(NODE="brickronomicon")[0])
         self.assertIn("NODE must be one of", self.go(NODE="brick69")[0])
@@ -131,30 +126,30 @@ class PowerDown(unittest.TestCase):
 
     def test_a_jenkins_build_on_the_node_is_busy(self):
         (self.state / "agents").write_text(json.dumps({"items": [pod("jenkins-agents", "test-wigle-sync-abc")]}))
-        error, _ = self.go(NODE="brick666")
+        error, _ = self.go(NODE="sprawl-worker-1")
         self.assertIn("Jenkins build: jenkins-agents/test-wigle-sync-abc", error)
         self.assertEqual(self.changes(), [])
 
     def test_dry_run_checks_and_prints_but_changes_nothing(self):
-        error, out = self.go(NODE="brick666", DRY_RUN="true")
+        error, out = self.go(NODE="sprawl-worker-1", DRY_RUN="true")
         self.assertIsNone(error)
         self.assertIn("DRY RUN", out)
-        self.assertIn("would 2. cordon and drain brick666", out)
-        self.assertIn("would 3. power brick666 off", out)
+        self.assertIn("would 2. cordon and drain sprawl-worker-1", out)
+        self.assertIn("would 3. power sprawl-worker-1 off", out)
         self.assertEqual(self.changes(), [])
         self.assertTrue(any("jenkins-gate busy" in line for line in self.log()), "the busy check still runs")
 
     def test_k3s_node_down_in_order(self):
         (self.state / "pending.json").write_text(json.dumps({"items": [pod("overwatch", "scanner-0")]}))
-        error, out = self.go(NODE="brick666")
+        error, out = self.go(NODE="sprawl-worker-1")
         self.assertIsNone(error)
         changes = self.changes()
-        self.assertEqual(changes[0], "maintenance NODE=brick666 DURATION=4h END=false")
-        self.assertEqual(changes[1], "kubectl cordon brick666")
-        self.assertTrue(changes[2].startswith("kubectl drain brick666 --ignore-daemonsets"))
+        self.assertEqual(changes[0], "maintenance NODE=sprawl-worker-1 DURATION=4h END=false")
+        self.assertEqual(changes[1], "kubectl cordon sprawl-worker-1")
+        self.assertTrue(changes[2].startswith("kubectl drain sprawl-worker-1 --ignore-daemonsets"))
         self.assertIn("poweroff", changes[3])
         self.assertEqual(len(changes), 4)
-        self.assertIn("brick666 is drained", out)
+        self.assertIn("sprawl-worker-1 is drained", out)
         self.assertIn("overwatch/scanner-0", out)
         self.assertIn("off the network", out)
 
@@ -167,37 +162,37 @@ class PowerDown(unittest.TestCase):
             deployment("kube-system", "coredns"), deployment("argocd", "argocd-repo-server"),
             deployment("wigle", "wigle-console", replicas=2), deployment("overwatch", "overwatch-scanner"),
             deployment("db", "recreated", strategy="Recreate"), deployment("other", "coredns")]}))
-        error, out = self.go(NODE="brick666", SHUTDOWN="false")
+        error, out = self.go(NODE="sprawl-worker-1", SHUTDOWN="false")
         self.assertIsNone(error)
         changes = self.changes()
-        self.assertEqual(changes[1], "kubectl cordon brick666")
+        self.assertEqual(changes[1], "kubectl cordon sprawl-worker-1")
         # Only single-copy, rolling, not-pinned Deployments on this node, before the drain.
         self.assertEqual(changes[2:4], ["kubectl rollout restart -n argocd deployment/argocd-repo-server",
                                         "kubectl rollout restart -n kube-system deployment/coredns"])
-        self.assertTrue(changes[4].startswith("kubectl drain brick666"))
+        self.assertTrue(changes[4].startswith("kubectl drain sprawl-worker-1"))
         self.assertIn("kubectl rollout status -n kube-system deployment/coredns --timeout=2m", self.log())
 
     def test_a_copy_that_wont_move_is_left_to_the_drain(self):
         (self.state / "before.json").write_text(json.dumps({"items": [pod("x", "", deployment="slow")]}))
         (self.state / "deployments.json").write_text(json.dumps({"items": [deployment("x", "slow")]}))
-        error, out = self.go(NODE="brick666", SHUTDOWN="false")
+        error, out = self.go(NODE="sprawl-worker-1", SHUTDOWN="false")
         self.assertIsNone(error)
         self.assertIn("warning: x/slow didn't move within 2m", out)
         self.assertTrue(any(c.startswith("kubectl drain") for c in self.changes()))
 
     def test_failed_drain_is_undone(self):
         (self.state / "drain_rc").write_text("1")
-        error, _ = self.go(NODE="brick666")
+        error, _ = self.go(NODE="sprawl-worker-1")
         self.assertIn("didn't drain", error)
         changes = self.changes()
-        self.assertIn("kubectl uncordon brick666", changes)
-        self.assertEqual(changes[-1], "maintenance NODE=brick666 DURATION=1h END=true")
+        self.assertIn("kubectl uncordon sprawl-worker-1", changes)
+        self.assertEqual(changes[-1], "maintenance NODE=sprawl-worker-1 DURATION=1h END=true")
         self.assertFalse(any("poweroff" in c for c in changes))
 
     def test_pods_left_after_the_drain_stop_the_power_off(self):
         (self.state / "node.json").write_text(json.dumps({"items": [
             pod("monitoring", "node-exporter-x", owner="DaemonSet"), pod("default", "bare", owner="None")]}))
-        error, _ = self.go(NODE="brick666")
+        error, _ = self.go(NODE="sprawl-worker-1")
         self.assertIn("still runs pods", error)
         self.assertIn("default/bare", error)
         self.assertNotIn("node-exporter", error)
@@ -213,21 +208,21 @@ class PowerDown(unittest.TestCase):
         self.assertFalse(any(c.startswith("kubectl") for c in changes))
 
     def test_without_shutdown_it_only_drains(self):
-        error, out = self.go(NODE="brick666", SHUTDOWN="false")
+        error, out = self.go(NODE="sprawl-worker-1", SHUTDOWN="false")
         self.assertIsNone(error)
         self.assertFalse(any("poweroff" in c for c in self.changes()))
         self.assertIn("run ACTION=up", out)
 
     def test_up_uncordons_ends_the_window_and_smokes(self):
-        error, _ = self.go(NODE="brick666", ACTION="up")
+        error, _ = self.go(NODE="sprawl-worker-1", ACTION="up")
         self.assertIsNone(error)
         log = self.log()
-        self.assertIn("kubectl wait --for=condition=Ready node/brick666 --timeout=5m", log)
-        self.assertEqual(self.changes(), ["kubectl uncordon brick666",
-                                          "maintenance NODE=brick666 DURATION=1h END=true", "smoke"])
+        self.assertIn("kubectl wait --for=condition=Ready node/sprawl-worker-1 --timeout=5m", log)
+        self.assertEqual(self.changes(), ["kubectl uncordon sprawl-worker-1",
+                                          "maintenance NODE=sprawl-worker-1 DURATION=1h END=true", "smoke"])
 
     def test_bad_action(self):
-        self.assertIn("ACTION must be", self.go(NODE="brick666", ACTION="sideways")[0])
+        self.assertIn("ACTION must be", self.go(NODE="sprawl-worker-1", ACTION="sideways")[0])
 
 
 if __name__ == "__main__":

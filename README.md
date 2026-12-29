@@ -18,7 +18,7 @@ shows how that's going.
 | `brick9000` (systemd timer) | `brick-mirror`: offline copies of the brick repos | Material for rebuilding the cluster, kept outside it |
 | cluster (`jenkins` namespace, on brick2000) | Jenkins: maintenance jobs, later builds and tests in agent pods | Nothing it does needs to work while the cluster is down; keeps compiling off brick9000 |
 | `brickronomicon` (the control plane, systemd timer) | `control-plane-backup/`: the nightly encrypted backup of k3s' config, copied to bricktop | Has to work when the cluster doesn't, and the SD card is what it guards against |
-| `brick2000`, `brick666`, `brick420` (hosts, k3s nodes in Pironman cases) | `pironman/`: the case LEDs in the theme's accents, in step on all three; pironman5 kept quiet | Case hardware, driven from the host like bricktop's hub |
+| `brick2000`, `sprawl-worker-1`, `brick420` (hosts, k3s nodes in Pironman cases) | `pironman/`: the case LEDs in the theme's accents, in step on all three; pironman5 kept quiet | Case hardware, driven from the host like bricktop's hub |
 | `bricktop` (host, a k3s worker) | `bricktop-hub`: the NZXT hub's fan curve, the HUE 2 strip's colour by the board's state, hub metrics | Cooling has to work when the cluster doesn't (boot, k3s down) |
 | `brick1982` (host) | 7" touchscreen: the neon panel (operations-ivy/brick-panel) or LCARS (operations-ivy/rpi_lcars); host tooling from here | Needs the screen; left the cluster 2026-10-14 to become a wall display |
 | Any Pi on a PiSugar battery (torgo; brick69 has wigle-sync's own) | `pisugar/`: the battery's readings as metrics, node-exporter on localhost and vmagent shipping them to the cluster's Prometheus, queued on disk while away | The battery is on the Pi's I2C bus, and a Pi on a battery leaves Wi-Fi |
@@ -141,7 +141,7 @@ script in git that runs from anywhere, not a Jenkins job.
 | `deploy-brick-panel` | The same for brick1982's neon panel (brick-panel; `brick-panel-deploy.service`). It restarts the panel only if it's the one on the screen | `BRANCH=<branch>`; without it, `main` |
 | `maintenance-window` | Puts a brick in maintenance for 1h/4h/12h/24h/indefinite (a `brick_maintenance_until_seconds` series in the Pushgateway, `bin/maintenance`), or takes it out (`END`). While it's in, the board shows the node and everything on it calm and nothing pages for it; the window ends by itself. The node dropdown lists every brick seen in the last 7 days, online or off (a node being moved is off), and any in maintenance, never brickronomicon (the control plane) | `NODE`, `DURATION`, `END=true` |
 | `maintenance-refresh` | Every 5 minutes: deletes ended windows and refreshes `maintenance-window`'s node list (`$JENKINS_HOME/choices/maintenance-nodes`, re-running the seed when it changes; seed `// choice NAME=@list` lines) | |
-| `power-down` | Takes a brick out of service before it's powered down, and puts it back (`bin/power-down`). `down`: refuses while it's busy (apt, a game or a deploy on it, a Jenkins build on the node), opens a maintenance window, stops what resumes on its own (brick9000's ROM sync and mirrors), cordons a k3s node, restarts its single-copy Deployments so they move before the drain (not those pinned to its hardware, like overwatch's scanner), drains it and checks only DaemonSet pods are left (listing what's Pending), then powers it off and waits for it to leave the network. `up`: waits for SSH, uncordons, ends the window, runs smoke. `DRY_RUN` (default) prints the plan only. brick420, brick666, brick9000 and brick1982; brick2000 (Jenkins, every volume) and brickronomicon (the control plane) are refused with the steps to do by hand. Its ClusterRole, `jenkins-power-down`, is in `values.yaml` | `NODE`, `ACTION=down/up`, `DURATION`, `SHUTDOWN`, `DRY_RUN` |
+| `power-down` | Takes a brick out of service before it's powered down, and puts it back (`bin/power-down`). `down`: refuses while it's busy (apt, a game or a deploy on it, a Jenkins build on the node), opens a maintenance window, stops what resumes on its own (brick9000's ROM sync and mirrors), cordons a k3s node, restarts its single-copy Deployments so they move before the drain (not those pinned to its hardware, like overwatch's scanner), drains it and checks only DaemonSet pods are left (listing what's Pending), then powers it off and waits for it to leave the network. `up`: waits for SSH, uncordons, ends the window, runs smoke. `DRY_RUN` (default) prints the plan only. brick420, sprawl-worker-1, brick9000 and brick1982; brick2000 (Jenkins, every volume) and brickronomicon (the control plane) are refused with the steps to do by hand. Its ClusterRole, `jenkins-power-down`, is in `values.yaml` | `NODE`, `ACTION=down/up`, `DURATION`, `SHUTDOWN`, `DRY_RUN` |
 | `test-<repo>` | Runs a repo's tests in an agent pod: `test-brick-cicd-config` (`scripts/test`), `test-wigle-sync`, `test-chucks-wisdom`, `test-overwatch` (`poetry run pytest`) | `BRANCH=<branch>`; without it, `main` |
 | `test-all` | Runs every `test-<repo>` on `main`, one at a time, and fails naming the repos that failed (nightly) | |
 | `build-branches` | Every 2 minutes, builds what pushed branches ask for through `build-image`: `feature/*` as `dev-<commit>`, `release/*` as any `newTag` Docker Hub doesn't have (`bin/find-builds`). A failed build waits for a new commit; a release pinning a tag built from another commit goes unstable. Not shown as running on the board | |
@@ -192,7 +192,7 @@ password on each host; safe to run again, and after any change to the gate):
 
 ```bash
 ssh-keygen -y -f ~/.config/brick-jenkins/secrets/ssh_key | sed 's/$/ jenkins@brick/' >/tmp/jenkins.pub
-jenkins/gate/install /tmp/jenkins.pub brickronomicon brick420 brick2000 brick666 brick9000 brick1982 torgo
+jenkins/gate/install /tmp/jenkins.pub brickronomicon brick420 brick2000 sprawl-worker-1 brick9000 brick1982 torgo
 ```
 
 torgo also needs esptool for `flash-bubble`, in a venv in zaphod's home:
@@ -1232,7 +1232,7 @@ in step 2 is what moved the control plane to brickronomicon the same day.
 
 ## Pironman nodes: the case LEDs and OLEDs
 
-brick2000, brick666 and brick420 sit in SunFounder Pironman cases, whose
+brick2000, sprawl-worker-1 and brick420 sit in SunFounder Pironman cases, whose
 `pironman5` service runs the fans, the OLED and four RGB LEDs. `pironman/`
 takes over the LEDs and the OLED and leaves the rest to it. Install or update it on a node
 from a copy of the directory, after pironman5 (sudo is passwordless there):
@@ -1253,7 +1253,7 @@ ssh zaphod@<node> 'sh /tmp/pironman-install/install.sh; rm -rf /tmp/pironman-ins
   "bricktop"). About 1.5% of a core. Stopping it blanks the LEDs.
 - **`brick-sea.service`** runs `brick_sea.py` (standard library only): the
   three OLEDs are windows onto one sea, left to right brick420, brick2000,
-  brick666, and a wave rolls across them every 12 s, its size the
+  sprawl-worker-1, and a wave rolls across them every 12 s, its size the
   cluster's health from Prometheus every 30 s. **Calm:** nothing firing, a
   low swell. **Big:** a warning alert, a tall wave with a curling lip.
   **Tsunami:** a critical alert, a node NotReady outside a maintenance
