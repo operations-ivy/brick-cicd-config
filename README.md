@@ -17,8 +17,8 @@ shows how that's going.
 | `brick9000` (Docker) | Caddy on ports 80 and 443: every app at `https://<name>.brick.nozdormu.cloud` | The front door for the whole homelab; the board stays reachable when the cluster is down |
 | `brick9000` (systemd timer) | `brick-mirror`: offline copies of the brick repos | Material for rebuilding the cluster, kept outside it |
 | cluster (`jenkins` namespace, on brick2000) | Jenkins: maintenance jobs, later builds and tests in agent pods | Nothing it does needs to work while the cluster is down; keeps compiling off brick9000 |
-| `brickronomicon` (the control plane, systemd timer) | `control-plane-backup/`: the nightly encrypted backup of k3s' config, copied to bricktop | Has to work when the cluster doesn't, and the SD card is what it guards against |
-| `brick2000`, `sprawl-worker-1`, `brick420` (hosts, k3s nodes in Pironman cases) | `pironman/`: the case LEDs in the theme's accents, in step on all three; pironman5 kept quiet | Case hardware, driven from the host like bricktop's hub |
+| `sprawl-control-1` (the control plane, systemd timer) | `control-plane-backup/`: the nightly encrypted backup of k3s' config, copied to sprawl-worker-3 | Has to work when the cluster doesn't, and the SD card is what it guards against |
+| `brick2000`, `sprawl-worker-1`, `sprawl-worker-2` (hosts, k3s nodes in Pironman cases) | `pironman/`: the case LEDs in the theme's accents, in step on all three; pironman5 kept quiet | Case hardware, driven from the host like sprawl-worker-3's hub |
 | `bricktop` (host, a k3s worker) | `bricktop-hub`: the NZXT hub's fan curve, the HUE 2 strip's colour by the board's state, hub metrics | Cooling has to work when the cluster doesn't (boot, k3s down) |
 | `brick1982` (host) | 7" touchscreen: the neon panel (operations-ivy/brick-panel) or LCARS (operations-ivy/rpi_lcars); host tooling from here | Needs the screen; left the cluster 2026-10-14 to become a wall display |
 | Any Pi on a PiSugar battery (torgo; brick69 has wigle-sync's own) | `pisugar/`: the battery's readings as metrics, node-exporter on localhost and vmagent shipping them to the cluster's Prometheus, queued on disk while away | The battery is on the Pi's I2C bus, and a Pi on a battery leaves Wi-Fi |
@@ -75,7 +75,7 @@ script in git that runs from anywhere, not a Jenkins job.
   `seed.groovy`); the pipeline calls a script in `bin/`, where the logic lives.
   Maintenance jobs run on the controller (`agent { label 'built-in' }`), which
   has the tools and secrets; the controller takes nothing else, so build and
-  test jobs get a throwaway agent pod: on bricktop (the amd64 i9), image
+  test jobs get a throwaway agent pod: on sprawl-worker-3 (the amd64 i9), image
   builds always and tests when it can (else brick2000); build-bruce on
   brick2000. Each job's pod YAML says so (tolerations and affinity, or a
   nodeSelector): the agent template has no nodeSelector, since it would be
@@ -107,9 +107,9 @@ script in git that runs from anywhere, not a Jenkins job.
   builds of wigle-sync matched on brick2000), so `verify-images` can check
   every published image against its source.
 - **Multi-arch since 2026-11-29.** Every image is built for `linux/amd64` and
-  `linux/arm64` as one tag, in a pod that must be on bricktop: amd64
-  natively, arm64 under QEMU (bricktop's host registers `qemu-aarch64` with
-  the fix-binary flag, `bricktop/install.sh`). Builds wait while bricktop is
+  `linux/arm64` as one tag, in a pod that must be on sprawl-worker-3: amd64
+  natively, arm64 under QEMU (sprawl-worker-3's host registers `qemu-aarch64` with
+  the fix-binary flag, `bricktop/install.sh`). Builds wait while sprawl-worker-3 is
   down. Older tags are arm64 alone; `hub-image-info` reports a tag's
   platforms, and `verify-images` rebuilds each tag for those. Pushes use the `dockerhub`
   credential (the Secret's `dockerhub-username` and `dockerhub-token`).
@@ -139,14 +139,14 @@ script in git that runs from anywhere, not a Jenkins job.
 | `wigle-sync-now` | Runs wigle-sync from its CronJob now | |
 | `deploy-brick9000` | Points brick9000's deploy at a branch and starts it now instead of at its 2-hourly timer, which then keeps following that branch (returns at once; the deploy logs to `journalctl _SYSTEMD_USER_UNIT=brick-deploy.service` on brick9000) | `BRANCH=<branch>` to try a branch; without it, or empty, `main` |
 | `deploy-brick-panel` | The same for brick1982's neon panel (brick-panel; `brick-panel-deploy.service`). It restarts the panel only if it's the one on the screen | `BRANCH=<branch>`; without it, `main` |
-| `maintenance-window` | Puts a brick in maintenance for 1h/4h/12h/24h/indefinite (a `brick_maintenance_until_seconds` series in the Pushgateway, `bin/maintenance`), or takes it out (`END`). While it's in, the board shows the node and everything on it calm and nothing pages for it; the window ends by itself. The node dropdown lists every brick seen in the last 7 days, online or off (a node being moved is off), and any in maintenance, never brickronomicon (the control plane) | `NODE`, `DURATION`, `END=true` |
+| `maintenance-window` | Puts a brick in maintenance for 1h/4h/12h/24h/indefinite (a `brick_maintenance_until_seconds` series in the Pushgateway, `bin/maintenance`), or takes it out (`END`). While it's in, the board shows the node and everything on it calm and nothing pages for it; the window ends by itself. The node dropdown lists every brick seen in the last 7 days, online or off (a node being moved is off), and any in maintenance, never sprawl-control-1 (the control plane) | `NODE`, `DURATION`, `END=true` |
 | `maintenance-refresh` | Every 5 minutes: deletes ended windows and refreshes `maintenance-window`'s node list (`$JENKINS_HOME/choices/maintenance-nodes`, re-running the seed when it changes; seed `// choice NAME=@list` lines) | |
-| `power-down` | Takes a brick out of service before it's powered down, and puts it back (`bin/power-down`). `down`: refuses while it's busy (apt, a game or a deploy on it, a Jenkins build on the node), opens a maintenance window, stops what resumes on its own (brick9000's ROM sync and mirrors), cordons a k3s node, restarts its single-copy Deployments so they move before the drain (not those pinned to its hardware, like overwatch's scanner), drains it and checks only DaemonSet pods are left (listing what's Pending), then powers it off and waits for it to leave the network. `up`: waits for SSH, uncordons, ends the window, runs smoke. `DRY_RUN` (default) prints the plan only. brick420, sprawl-worker-1, brick9000 and brick1982; brick2000 (Jenkins, every volume) and brickronomicon (the control plane) are refused with the steps to do by hand. Its ClusterRole, `jenkins-power-down`, is in `values.yaml` | `NODE`, `ACTION=down/up`, `DURATION`, `SHUTDOWN`, `DRY_RUN` |
+| `power-down` | Takes a brick out of service before it's powered down, and puts it back (`bin/power-down`). `down`: refuses while it's busy (apt, a game or a deploy on it, a Jenkins build on the node), opens a maintenance window, stops what resumes on its own (brick9000's ROM sync and mirrors), cordons a k3s node, restarts its single-copy Deployments so they move before the drain (not those pinned to its hardware, like overwatch's scanner), drains it and checks only DaemonSet pods are left (listing what's Pending), then powers it off and waits for it to leave the network. `up`: waits for SSH, uncordons, ends the window, runs smoke. `DRY_RUN` (default) prints the plan only. sprawl-worker-2, sprawl-worker-1, brick9000 and brick1982; brick2000 (Jenkins, every volume) and sprawl-control-1 (the control plane) are refused with the steps to do by hand. Its ClusterRole, `jenkins-power-down`, is in `values.yaml` | `NODE`, `ACTION=down/up`, `DURATION`, `SHUTDOWN`, `DRY_RUN` |
 | `test-<repo>` | Runs a repo's tests in an agent pod: `test-brick-cicd-config` (`scripts/test`), `test-wigle-sync`, `test-chucks-wisdom`, `test-overwatch` (`poetry run pytest`) | `BRANCH=<branch>`; without it, `main` |
 | `test-all` | Runs every `test-<repo>` on `main`, one at a time, and fails naming the repos that failed (nightly) | |
 | `build-branches` | Every 2 minutes, builds what pushed branches ask for through `build-image`: `feature/*` as `dev-<commit>`, `release/*` as any `newTag` Docker Hub doesn't have (`bin/find-builds`). A failed build waits for a new commit; a release pinning a tag built from another commit goes unstable. Not shown as running on the board | |
 | `prune-dev-images` | Deletes `dev-*` tags older than 3 days from Docker Hub and the nodes (nightly) | |
-| `build-torgo-bubble` | Builds torgo's speech bubble firmware (operations-ivy/torgo's `bubble/`, an Arduino sketch for the ESP32-C6 on torgo's USB) from a branch, with the versions in its `bubble/build.yaml`, in a throwaway pod on bricktop; keeps the image as an artifact, then flashes it through torgo (`jenkins-gate flash-bubble`) | `BRANCH=<branch>` (empty: `main`); `FLASH=false` to only build |
+| `build-torgo-bubble` | Builds torgo's speech bubble firmware (operations-ivy/torgo's `bubble/`, an Arduino sketch for the ESP32-C6 on torgo's USB) from a branch, with the versions in its `bubble/build.yaml`, in a throwaway pod on sprawl-worker-3; keeps the image as an artifact, then flashes it through torgo (`jenkins-gate flash-bubble`) | `BRANCH=<branch>` (empty: `main`); `FLASH=false` to only build |
 | `build-image` | Builds an app image (`lib/build.groovy`'s table: wigle-sync, wigle-console, joke-reader, joke-importer, overwatch, presto-photos, brick-games) from a commit of its repo, reproducibly, in a rootless BuildKit pod on brick2000, and pushes it to Docker Hub; refuses a tag Hub already has | `IMAGE=whitepatrick/<name>`, `REF=<full commit>`, `TAG=<version>`; `PUSH=false` to only build |
 | `verify-images` | For each app image, rebuilds the commit its newest Hub tag's revision label names, from scratch, and fails naming any whose digest differs (nightly, after `test-all`) | |
 | `chuck-importer` | Runs the chucks-wisdom joke importer (a Kubernetes Job) | `QUERY`, `CATEGORIES`, `JOKES`, `TRIES_PER_CATEGORY`, `MAX_DUPLICATES`, `SLEEP_SECONDS` (see chucks-wisdom's `CLUSTER_SETUP.md`), `WAIT=true` to wait for it |
@@ -192,7 +192,7 @@ password on each host; safe to run again, and after any change to the gate):
 
 ```bash
 ssh-keygen -y -f ~/.config/brick-jenkins/secrets/ssh_key | sed 's/$/ jenkins@brick/' >/tmp/jenkins.pub
-jenkins/gate/install /tmp/jenkins.pub brickronomicon brick420 brick2000 sprawl-worker-1 brick9000 brick1982 torgo
+jenkins/gate/install /tmp/jenkins.pub sprawl-control-1 sprawl-worker-2 brick2000 sprawl-worker-1 brick9000 brick1982 torgo
 ```
 
 torgo also needs esptool for `flash-bubble`, in a venv in zaphod's home:
@@ -424,7 +424,7 @@ Logs: `journalctl CONTAINER_NAME=brick-proxy`.
   stop the kiosk's. While the cabinet is quiet the header says "Display Off"
   and the data keeps updating.
 - The overview is a CRT window running a terminal program (below), the three area
-  tiles, and a compact vitals strip for brick420 and brick2000 (from
+  tiles, and a compact vitals strip for sprawl-worker-2 and brick2000 (from
   node_exporter) and brick9000 itself (read from `/proc` and `/sys`, so they
   show when the cluster is down). Each host gets a pie for root disk and LED segment
   bars for CPU, memory and temperature, green, yellow or red by level (CPU and
@@ -848,7 +848,7 @@ webhook without it) after merging, to go back to `main`. Deploy logs:
 
 brick9000 builds no images (brick-cicd-config#30): compiling starved the
 board. App images build in Jenkins' `build-image` job and the Jenkins image in
-`build-branches`, both in a BuildKit pod on bricktop (multi-arch); the front door's
+`build-branches`, both in a BuildKit pod on sprawl-worker-3 (multi-arch); the front door's
 `brick-proxy` by hand with the `brick2000-arm64` builder (brick-k8s-config
 README). `jenkins/release` is the laptop fallback for the Jenkins image.
 
@@ -1118,10 +1118,10 @@ To see what the panel shows from elsewhere:
 ssh zaphod@brick1982 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 grim -' > panel.png
 ```
 
-## bricktop (the amd64 worker): its NZXT hub
+## sprawl-worker-3 (the amd64 worker, bricktop until 2026-12-28): its NZXT hub
 
-bricktop is a k3s worker (brick-k8s-config), but its case hardware is driven
-from the host, by `bricktop/`. Install or update it on bricktop from a copy of
+sprawl-worker-3 is a k3s worker (brick-k8s-config), but its case hardware is driven
+from the host, by `bricktop/`. Install or update it on sprawl-worker-3 from a copy of
 the directory (sudo is passwordless there):
 
 ```bash
@@ -1185,32 +1185,32 @@ The tar is encrypted with [age](https://age-encryption.org) to
 `recipients.txt`. The private key isn't on any host: it's on the laptop at
 `~/.config/brick/cp-backup.age.key` (mode 600), with a copy in KeePass. The newest 7
 stay on the control plane in `/var/backups/brick-cp`; each one is also
-pushed over the cable to bricktop's `/srv/ssd1/backups/k3s-control-plane`,
+pushed over the cable to sprawl-worker-3's `/srv/ssd1/backups/k3s-control-plane`,
 which keeps the newest 30 (`brick-cp-backup-prune`, by count, so the last
 ones survive if the backups stop). The control plane's key there may only
 write new files (`rrsync -wo -no-overwrite`): it can't read, list,
 overwrite or delete them. About 21 MB each, 3 s.
 
-Install on the control plane, then give bricktop the key it prints:
+Install on the control plane, then give sprawl-worker-3 the key it prints:
 
 ```bash
-scp -r control-plane-backup zaphod@brickronomicon:/tmp/cpb
-ssh zaphod@brickronomicon 'sh /tmp/cpb/install.sh; rm -rf /tmp/cpb'
-scp -r control-plane-backup zaphod@bricktop:/tmp/cpb
-ssh zaphod@bricktop 'sh /tmp/cpb/install-target.sh "<the printed key>"; rm -rf /tmp/cpb'
+scp -r control-plane-backup zaphod@sprawl-control-1:/tmp/cpb
+ssh zaphod@sprawl-control-1 'sh /tmp/cpb/install.sh; rm -rf /tmp/cpb'
+scp -r control-plane-backup zaphod@sprawl-worker-3:/tmp/cpb
+ssh zaphod@sprawl-worker-3 'sh /tmp/cpb/install-target.sh "<the printed key>"; rm -rf /tmp/cpb'
 ```
 
 Run one now with `sudo systemctl start brick-cp-backup`. It writes
 `brick_cp_backup_*` metrics for the textfile collector (last success, the
 offsite copy's last success, size, datastore rows, sealing keys, the last
 run's result); brick-k8s-config's `brick-backup` alerts fire when the last
-good one, or its copy on bricktop, is over 36 hours old, or the metrics are
+good one, or its copy on sprawl-worker-3, is over 36 hours old, or the metrics are
 missing.
 
 **Restore.** The same steps as moving the control plane (homelab-context
 `docs/cluster.md`):
 
-1. On the laptop, decrypt the newest archive from bricktop into a directory
+1. On the laptop, decrypt the newest archive from sprawl-worker-3 into a directory
    only you can read (it holds the cluster CA and every key; delete it after):
    `age -d -i ~/.config/brick/cp-backup.age.key <archive> | tar -xz -C <dir>`.
    `MANIFEST.txt` says what's in it.
@@ -1225,14 +1225,14 @@ missing.
    `kubectl apply -f snapshot/sealed-secrets-keys.json`, then restart the
    Sealed Secrets controller, so the sealed manifests decrypt again.
 
-Tested 2026-12-06: an archive from bricktop decrypted on the laptop; its
+Tested 2026-12-06: an archive from sprawl-worker-3 decrypted on the laptop; its
 datastore passed `PRAGMA integrity_check` and listed all five nodes, and the
 three sealing keys and the full TLS directory were there. The full restore
-in step 2 is what moved the control plane to brickronomicon the same day.
+in step 2 is what moved the control plane to sprawl-control-1 the same day.
 
 ## Pironman nodes: the case LEDs and OLEDs
 
-brick2000, sprawl-worker-1 and brick420 sit in SunFounder Pironman cases, whose
+brick2000, sprawl-worker-1 and sprawl-worker-2 sit in SunFounder Pironman cases, whose
 `pironman5` service runs the fans, the OLED and four RGB LEDs. `pironman/`
 takes over the LEDs and the OLED and leaves the rest to it. Install or update it on a node
 from a copy of the directory, after pironman5 (sudo is passwordless there):
@@ -1249,10 +1249,10 @@ ssh zaphod@<node> 'sh /tmp/pironman-install/install.sh; rm -rf /tmp/pironman-ins
   cyan sweep at the top of each minute. Each frame is a function of the wall
   clock alone, and the nodes are NTP-synced (within about 20 ms, under one
   frame at 40 fps), so all three show the same frame together without
-  talking to each other. bricktop's HUE 2 strip runs the same show (see
-  "bricktop"). About 1.5% of a core. Stopping it blanks the LEDs.
+  talking to each other. sprawl-worker-3's HUE 2 strip runs the same show (see
+  "sprawl-worker-3"). About 1.5% of a core. Stopping it blanks the LEDs.
 - **`brick-sea.service`** runs `brick_sea.py` (standard library only): the
-  three OLEDs are windows onto one sea, left to right brick420, brick2000,
+  three OLEDs are windows onto one sea, left to right sprawl-worker-2, brick2000,
   sprawl-worker-1, and a wave rolls across them every 12 s, its size the
   cluster's health from Prometheus every 30 s. **Calm:** nothing firing, a
   low swell. **Big:** a warning alert, a tall wave with a curling lip.
@@ -1264,7 +1264,7 @@ ssh zaphod@<node> 'sh /tmp/pironman-install/install.sh; rm -rf /tmp/pironman-ins
   the wave in their show (calm: a little brighter as the swell passes; big:
   washed cyan, white at the crest; tsunami: a pink undertone, white as the
   wall passes); the pulse, glitch and sweep keep their timing, and
-  bricktop's strip calls `frame()` without a sea. It draws over
+  sprawl-worker-3's strip calls `frame()` without a sea. It draws over
   `/dev/i2c-1` (the bus runs at 100 kHz: only the 8-row pages that changed
   are sent, at up to 20 fps), and says the panel's setup again every 30 s,
   since a pironman5 restart switches it off. About 1.5% of a core.
