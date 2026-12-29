@@ -3,7 +3,7 @@ over (brick-status's page since the redesign, #45: its CSS tokens, grid,
 raster, wordmark and panels):
 
 - near-black void with the board's grid, a header band and a footer band;
-- the BRICK//NET wordmark in the footer, cyan with "//" in magenta, and the
+- the SPRAWL//NET wordmark in the footer, cyan with "//" in magenta, and the
   logo's magenta/cyan offset and glow, in a chunky pixel font;
 - the CRT panel on the right, under its magenta label, where XMB draws a
   game's box art;
@@ -265,7 +265,7 @@ def draw(console: Console | None = None) -> Canvas:
 
     # The wordmark in the footer, right-aligned, with ARCADE in a magenta chip.
     scale = 5
-    mark = "BRICK//NET"
+    mark = "SPRAWL//NET"
     band = H - FOOTER - 2
     mx = W - 32 - width(mark, scale)
     wordmark(c, mark, mx, FOOTER + 2 + (band - 7 * scale) // 2, scale)
