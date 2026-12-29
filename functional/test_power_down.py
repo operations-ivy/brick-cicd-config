@@ -106,6 +106,16 @@ class PowerDown(unittest.TestCase):
         self.assertIn("uncordon brick2000", error)
         self.assertEqual(self.log(), [])
 
+    def test_the_job_offers_exactly_the_hosts_the_script_takes(self):
+        job = (ROOT / "jenkins/jobs/power-down.groovy").read_text()
+        offered = next(line for line in job.splitlines() if line.startswith("// choice NODE=")).split("=", 1)[1].split()[0]
+        self.assertEqual(set(offered.split(",")), set(pd.HOSTS))
+
+    def test_a_renamed_node_is_drained_by_its_new_name(self):
+        error, _ = self.go(NODE="sprawl-worker-1")
+        self.assertIsNone(error)
+        self.assertIn("kubectl cordon sprawl-worker-1", self.changes())
+
     def test_the_control_plane_and_unknown_nodes_are_refused(self):
         self.assertIn("control plane", self.go(NODE="brickronomicon")[0])
         self.assertIn("NODE must be one of", self.go(NODE="brick69")[0])
