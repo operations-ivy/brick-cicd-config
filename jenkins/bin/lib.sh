@@ -1,7 +1,7 @@
 # Shared by the job scripts in this directory. Sourced, not run.
 
-# brickronomicon, the k3s server since 2026-12-06 (its API certificate covers the name).
-BRICK_SERVER=${BRICK_SERVER:-brickronomicon}
+# sprawl-control-1, the k3s server (its API certificate covers the name).
+BRICK_SERVER=${BRICK_SERVER:-sprawl-control-1}
 # Hosts outside the cluster, reached over SSH by name: the router's DNS
 # resolves each from its DHCP lease, so a host that moves to a new address
 # needs no change here. brick9000's old address, 192.168.1.221, is the

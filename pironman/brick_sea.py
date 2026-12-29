@@ -1,8 +1,8 @@
 """An ocean across the three Pironman cases' OLEDs, its waves the cluster's health.
 
-The cases stand left to right brick420, brick2000, sprawl-worker-1 (homelab-context
+The cases stand left to right sprawl-worker-2, brick2000, sprawl-worker-1 (homelab-context
 docs/hosts.md), and each OLED is a 128x64 window onto one sea that runs
-across all three: a wave rolls in on brick420 and out past sprawl-worker-1. Like
+across all three: a wave rolls in on sprawl-worker-2 and out past sprawl-worker-1. Like
 the LEDs (brick_neon_leds.py), every frame is a function of the wall clock
 and the nodes are NTP-synced, so the wave crosses from case to case without
 the nodes talking to each other.
@@ -54,8 +54,7 @@ from pathlib import Path
 
 W, H = 128, 64
 GAP = 64  # virtual pixels between two cases' screens, so the wave keeps its speed through the gap
-CASES = ("brick420", "brick2000", "sprawl-worker-1")  # left to right as you face them
-RENAMED = {"sprawl-worker-2": "brick420"}  # new host name -> its place in CASES
+CASES = ("sprawl-worker-2", "brick2000", "sprawl-worker-1")  # left to right as you face them
 SPAN = len(CASES) * W + (len(CASES) - 1) * GAP
 CYCLE_S = 12.0
 FPS = 20
@@ -124,7 +123,7 @@ def sea_state(counts: dict[str, float] | None) -> str:
 # The wave ------------------------------------------------------------------
 
 def crest_x(t: float, sea: Sea) -> float:
-    """Where the crest is, in sea pixels (0 is brick420's left edge)."""
+    """Where the crest is, in sea pixels (0 is sprawl-worker-2's left edge)."""
     start, end = -sea.front * 3, SPAN + sea.back
     u = (t % CYCLE_S) / sea.cross_s
     return start + (end - start) * u if u < 1 else end + SPAN  # crossed: out of sight
@@ -303,8 +302,7 @@ class Oled:
 
 
 def which_case(hostname: str) -> int:
-    host = hostname.split(".")[0]
-    name = RENAMED.get(host, host)
+    name = hostname.split(".")[0]
     if name not in CASES:
         raise ValueError(f"{name} isn't one of the cases {CASES}")
     return CASES.index(name)

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install or update the nightly control-plane backup on the control plane
-# (brickronomicon). Run there from a copy of this directory (sudo,
+# (sprawl-control-1). Run there from a copy of this directory (sudo,
 # passwordless there). Safe to run again. Prints the root SSH key's public
 # half, for install-target.sh on bricktop.
 set -eu

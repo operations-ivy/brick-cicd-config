@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install or update the Pironman-cased nodes' host tooling (brick2000,
-# sprawl-worker-1, brick420). Run on the node from a copy of this directory (sudo,
+# sprawl-worker-1, sprawl-worker-2). Run on the node from a copy of this directory (sudo,
 # passwordless there), after SunFounder's pironman5. Safe to run again.
 #
 # - brick-neon-leds: the case LEDs in the theme's accents, in step on every
