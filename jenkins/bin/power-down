@@ -3,7 +3,7 @@
 (brick-cicd-config#100). The power-down job runs this with its parameters
 in the environment:
 
-    NODE      brick420, sprawl-worker-1, brick9000 or brick1982 (brick2000 and brickronomicon are refused)
+    NODE      brick420 (being renamed sprawl-worker-2: either name), sprawl-worker-1, brick9000 or brick1982 (brick2000 and brickronomicon are refused)
     ACTION    down: checks, maintenance window, stop, drain, shut down
               up:   wait for it, uncordon, end the window, smoke
     DURATION  the maintenance window's length (as the maintenance-window job)
@@ -55,6 +55,7 @@ class Host:
 HOSTS = {
     # A worker since 2026-12-06 (the control plane before): nothing pinned to it.
     "brick420": Host(k3s=True),
+    "sprawl-worker-2": Host(k3s=True),  # brick420's new name (homelab#30)
     # The overwatch scanner needs sprawl-worker-1's Bluetooth.
     "sprawl-worker-1": Host(k3s=True, pinned=("overwatch/overwatch-scanner",)),
     # A game would lose everything since its last in-game save (gotchas.md).

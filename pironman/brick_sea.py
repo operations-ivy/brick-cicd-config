@@ -55,6 +55,7 @@ from pathlib import Path
 W, H = 128, 64
 GAP = 64  # virtual pixels between two cases' screens, so the wave keeps its speed through the gap
 CASES = ("brick420", "brick2000", "sprawl-worker-1")  # left to right as you face them
+RENAMED = {"sprawl-worker-2": "brick420"}  # new host name -> its place in CASES
 SPAN = len(CASES) * W + (len(CASES) - 1) * GAP
 CYCLE_S = 12.0
 FPS = 20
@@ -302,7 +303,8 @@ class Oled:
 
 
 def which_case(hostname: str) -> int:
-    name = hostname.split(".")[0]
+    host = hostname.split(".")[0]
+    name = RENAMED.get(host, host)
     if name not in CASES:
         raise ValueError(f"{name} isn't one of the cases {CASES}")
     return CASES.index(name)
