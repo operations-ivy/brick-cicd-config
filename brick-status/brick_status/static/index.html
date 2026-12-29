@@ -545,7 +545,7 @@ function summary(s, found) {
   const g = s.groups || {};
   const all = Object.values(g).flatMap(x => x.checks);
   const failing = all.filter(c => c.state === "fail").length;
-  const nodes = (g.cluster?.checks || []).filter(c => /^brick/.test(c.name));
+  const nodes = (g.cluster?.checks || []).filter(c => /^(brick|sprawl-)/.test(c.name));
   const ready = nodes.filter(c => c.detail === "Ready").length;
   const apps = (g.argocd?.checks || []).find(c => c.name === "apps");
   const running = (g.builds?.checks || []).find(c => c.state === "active");

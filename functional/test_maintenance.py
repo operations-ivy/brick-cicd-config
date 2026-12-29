@@ -69,6 +69,11 @@ class Pure(unittest.TestCase):
                          ["brick9000", "brick1982", "brickronomicon", "laptop"], ["brick69"])
         self.assertEqual(got, ["brick69", "brick420", "brick666", "brick1982", "brick2000", "brick9000"])
 
+    def test_a_cluster_node_is_listed_whatever_its_name(self):
+        # A renamed node; its exporter reports the same name, and the laptop is in no cluster.
+        got = mt.choices(["sprawl-worker-1", "brick420"], ["sprawl-worker-1", "brick9000", "laptop"], [], ["lidlesseye"])
+        self.assertEqual(got, ["brick420", "brick9000", "sprawl-worker-1", "lidlesseye"])
+
     def test_a_scraped_host_is_listed_whatever_its_name(self):
         # lidlesseye has its own scrape job but isn't a brick; the laptop has neither.
         got = mt.choices(["brick2000"], ["brick9000", "laptop"], [], ["lidlesseye", "brick9000", "brick1982:9100"])

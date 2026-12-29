@@ -53,14 +53,15 @@ def describe(until: float, now: float) -> str:
 
 
 def choices(nodes: list[str], hosts: list[str], in_maintenance: list[str], watched: Iterable[str] = ()) -> list[str]:
-    """The node dropdown: every brick seen in the last SEEN, online or off (the user,
-    2026-11-05: a node being moved is off and still needs a window), every host
-    with its own scrape job (`watched`, whatever its name), plus any in
-    maintenance, never the control plane. Bricks first in number order, then the others."""
-    bricks = {n for n in set(nodes) | set(hosts) if n.startswith("brick")}
-    others = {w.partition(":")[0] for w in watched} | set(in_maintenance)
-    names = {n for n in bricks | others if HOSTNAME.match(n)} - NEVER_LISTED
-    return sorted(names, key=lambda n: (not n.startswith("brick"), len(n), n))
+    """The node dropdown: every cluster node (whatever its name) and every brick
+    seen in the last SEEN, online or off (the user, 2026-11-05: a node being moved
+    is off and still needs a window), every host with its own scrape job
+    (`watched`, whatever its name), plus any in maintenance, never the control
+    plane. Nodes and bricks first, shortest names first, then the others."""
+    listed_first = set(nodes) | {host for host in hosts if host.startswith("brick")}
+    others = {instance.partition(":")[0] for instance in watched} | set(in_maintenance)
+    names = {name for name in listed_first | others if HOSTNAME.match(name)} - NEVER_LISTED
+    return sorted(names, key=lambda name: (name not in listed_first and not name.startswith("brick"), len(name), name))
 
 
 def active(windows: dict[str, float], now: float) -> dict[str, float]:
