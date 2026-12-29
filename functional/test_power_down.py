@@ -113,7 +113,7 @@ class PowerDown(unittest.TestCase):
         self.assertEqual(set(offered.split(",")), set(pd.HOSTS))
 
     def test_the_control_plane_and_unknown_nodes_are_refused(self):
-        self.assertIn("control plane", self.go(NODE="brickronomicon")[0])
+        self.assertIn("control plane", self.go(NODE="sprawl-control-1")[0])
         self.assertIn("NODE must be one of", self.go(NODE="brick69")[0])
         self.assertEqual(self.log(), [])
 

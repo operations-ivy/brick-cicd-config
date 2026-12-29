@@ -1,0 +1,7 @@
+#!/bin/sh
+# Publish bricktop.local for this host's Wi-Fi address (bricktop-lan-name.service).
+# The lease's own address: kube-vip's are /32s on the same interface, not dynamic.
+set -eu
+address=$(ip -4 -o addr show dev wlo1 scope global dynamic | awk '{ split($4, parts, "/"); print parts[1]; exit }')
+[ -n "$address" ] || { echo "no address on wlo1 yet" >&2; exit 1; }
+exec avahi-publish --address --no-reverse bricktop.local "$address"

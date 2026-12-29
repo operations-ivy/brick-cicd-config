@@ -1,0 +1,20 @@
+# bricktop is being renamed sprawl-worker-3 (homelab#30), and avahi only
+# publishes the host's own name. Clients off the cluster use bricktop.local:
+# Kafka's brokers advertise it (brick-k8s-config kafka/kafka.yaml, with
+# certificates for it), brick1982's panel and brick9000's board bootstrap from
+# it. This keeps it answering. A no-op while the host is still bricktop.
+[Unit]
+Description=Keep bricktop.local answering on the LAN
+After=avahi-daemon.service network-online.target
+Wants=network-online.target
+Requires=avahi-daemon.service
+ConditionHost=!bricktop
+
+[Service]
+ExecStart=/bin/sh /usr/local/lib/bricktop-hub/bricktop-lan-name
+Restart=always
+RestartSec=10
+DynamicUser=yes
+
+[Install]
+WantedBy=multi-user.target

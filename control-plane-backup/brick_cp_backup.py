@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Nightly backup of the k3s control plane's config (brick-cicd-config#29).
 
-Runs on the control plane itself (brickronomicon), from a systemd timer, so it
+Runs on the control plane itself (sprawl-control-1), from a systemd timer, so it
 works when the cluster doesn't. Config, never PVC data:
 
 - k3s' SQLite datastore, copied with SQLite's online backup (consistent while

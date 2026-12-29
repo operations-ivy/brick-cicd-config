@@ -30,7 +30,7 @@ PROMETHEUS = os.environ.get("PROMETHEUS_URL", "http://kube-prometheus-stack-prom
 PUSHGATEWAY = os.environ.get("PUSHGATEWAY_URL", "http://pushgateway-prometheus-pushgateway.monitoring.svc.cluster.local:9091")
 METRIC = "brick_maintenance_until_seconds"
 SEEN = "7d"  # a brick monitoring saw this recently is listed, online or not (one being moved is off)
-NEVER_LISTED = {"brickronomicon"}  # the control plane: not a maintenance-window node (the user)
+NEVER_LISTED = {"sprawl-control-1"}  # the control plane: not a maintenance-window node (the user)
 # Hosts outside the cluster that Prometheus scrapes with a static "<host>-node"
 # job (kube-prometheus-stack values): brick9000, brick1982, lidlesseye. They
 # can have a window even when their name isn't a brick's (lidlesseye, 2026-11-29).

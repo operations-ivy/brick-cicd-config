@@ -19,7 +19,7 @@ controller:
   image:
     registry: docker.io
     repository: whitepatrick/brick-jenkins
-    tag: "2.580.1-48873c17aaad"
+    tag: "2.580.1-f9858f2589d6"
     pullPolicy: IfNotPresent
   # The chart's own plugin download would need the internet on every start;
   # the image has them instead. overwritePlugins clears the home's plugins on
@@ -32,7 +32,7 @@ controller:
   # brick2000 is shedding its volumes (homelab-context stability.md,
   # 2026-12-10). Moved with brick-k8s-config scripts/move-volume.
   nodeSelector:
-    kubernetes.io/hostname: bricktop
+    chuck.io/desktop: "true"
   tolerations:
     - key: chuck.io/amd64
       operator: Exists
@@ -285,7 +285,7 @@ extraObjects:
           restartPolicy: Never
           # Where the controller runs: its image is already there.
           nodeSelector:
-            kubernetes.io/hostname: bricktop
+            chuck.io/desktop: "true"
           tolerations:
             - key: chuck.io/amd64
               operator: Exists
