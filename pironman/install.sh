@@ -10,7 +10,7 @@
 #   pironman5 older than its OLED addon (1.1.x, brick2000 on 2026-12-12):
 #   with its OLED off it still blanks the screen every second.
 # - pironman5 quiet: no --debug-level on its unit, and its InfluxDB without
-#   the HTTP and continuous-query logs, at level error (otherwise ~10,000
+#   the HTTP and continuous-query logs, at level warn (otherwise ~10,000
 #   journal lines an hour, 2026-12-06).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,8 +38,9 @@ if grep -q -- '--debug-level' "$unit"; then
     restart=1
 fi
 influx=/etc/influxdb/influxdb.conf
-if [ -f "$influx" ] && sudo grep -q -E '^\s*# (log-enabled = true|level = "info")$' "$influx"; then
-    sudo sed -i -E 's/^\s*# log-enabled = true$/log-enabled = false/; s/^\s*# level = "info"$/level = "error"/' "$influx"
+if [ -f "$influx" ] && sudo grep -q -E '^\s*# (log-enabled = true|level = "info")$|^level = "error"$' "$influx"; then
+    sudo sed -i -E 's/^\s*# log-enabled = true$/log-enabled = false/; s/^\s*# level = "info"$|^level = "error"$/level = "warn"/' "$influx"
+    sudo systemctl restart influxdb
     restart=1
 fi
 
