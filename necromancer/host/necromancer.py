@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """The host's half of the rescue stick (README, "Necromancer, the rescue stick").
 
-udev starts it when the stick is plugged in (necromancer@<port>.service). It
-sends the stick a report on this host every 20 seconds, and runs a rescue
-command only when it carries a signature by a stick enrolled in
-/etc/necromancer/sticks/, over this host's name and a nonce that was sent in
-the last report or two and is used once. Standard library and Debian's own
-tools only: it has to work when little else does.
+Run it on the host you want to look at: `necromancer.py` finds the stick and
+reports on this host every 20 seconds. For diagnostics it only reads (/proc,
+/sys and read-only commands); it writes nothing to the host, starts and stops
+no service, and leaves nothing behind when it exits -- the stick is for a host
+that may already be in trouble, so the reporter can't make it worse. It runs a
+rescue command (which can restart things) only with --rescue and only when the
+command carries a signature by a stick enrolled in /etc/necromancer/sticks/,
+over this host's name and a nonce sent in the last report or two, used once.
+Standard library and Debian's own tools only: it has to work when little else
+does.
 """
 
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -337,11 +342,14 @@ def run_rescue(argv: Sequence[str]) -> str:
     return (said[-1] if said else "Done.") if done.returncode == 0 else f"Failed: {said[-1] if said else done.returncode}"
 
 
-def serve(port: Port, guard: Guard, dry_run: bool) -> None:
+def serve(port: Port, guard: Guard, rescue: bool, dry_run: bool) -> None:
     while True:
         port.send(make_report(guard.host, guard.fresh_nonce()))
         for message in port.messages(REPORT_SECONDS):
             if message.get("type") != "command":
+                continue
+            if not rescue:
+                port.send({"type": "result", "text": "This reporter only reads; start it with --rescue to act."})
                 continue
             argv, reason = guard.allow(message)
             print(f"{message.get('command')}: {'allowed for ' if argv else ''}{reason}", flush=True)
@@ -349,14 +357,25 @@ def serve(port: Port, guard: Guard, dry_run: bool) -> None:
                        f"Would run: {' '.join(argv)}" if dry_run else run_rescue(argv)})
 
 
+def find_port() -> str | None:
+    """The stick's serial port, the stable by-id name first."""
+    stable = sorted(glob.glob("/dev/serial/by-id/*Espressif_USB_JTAG*"))
+    return next(iter(stable + sorted(glob.glob("/dev/ttyACM*"))), None)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("port", help="the stick's serial port, e.g. /dev/ttyACM0")
+    parser.add_argument("port", nargs="?", help="the stick's serial port; found automatically if left out")
     parser.add_argument("--sticks", type=Path, default=Path("/etc/necromancer/sticks"))
-    parser.add_argument("--dry-run", action="store_true", help="check commands but only say what would run")
+    parser.add_argument("--rescue", action="store_true", help="also carry out signed rescue commands (restarts things); off by default")
+    parser.add_argument("--dry-run", action="store_true", help="with --rescue, only say what would run")
     parser.add_argument("--public-key", action="store_true", help="print the stick's public key, to enrol it, and stop")
     args = parser.parse_args(argv)
-    port = Port(args.port)
+    path = args.port or find_port()
+    if path is None:
+        print("no rescue stick found: plug it in, or name its port", file=sys.stderr)
+        return 1
+    port = Port(path)
     if args.public_key:
         port.send({"type": "hello?"})
         for message in port.messages(5):
@@ -366,7 +385,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("the stick didn't answer", file=sys.stderr)
         return 1
     try:
-        serve(port, Guard(socket.gethostname(), args.sticks), args.dry_run)
+        serve(port, Guard(socket.gethostname(), args.sticks), rescue=args.rescue, dry_run=args.dry_run)
     except OSError as error:  # unplugged (systemd then stops the unit), or worth a restart
         print(f"finished: {error}", file=sys.stderr)
         return 1

@@ -115,5 +115,15 @@ class Report(unittest.TestCase):
         self.assertEqual(report["level"], "bad")
 
 
+class RunsSafely(unittest.TestCase):
+    def test_find_port_prefers_the_stable_name(self) -> None:
+        with mock.patch.object(necromancer.glob, "glob", side_effect=[["/dev/serial/by-id/usb-Espressif_USB_JTAG-x"], ["/dev/ttyACM0"]]):
+            self.assertEqual(necromancer.find_port(), "/dev/serial/by-id/usb-Espressif_USB_JTAG-x")
+
+    def test_no_stick_is_a_clean_failure_not_a_crash(self) -> None:
+        with mock.patch.object(necromancer, "find_port", return_value=None):
+            self.assertEqual(necromancer.main([]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

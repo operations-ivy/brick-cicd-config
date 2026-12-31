@@ -1,12 +1,16 @@
 #!/bin/sh
-# Teach this host the rescue stick, and enrol one. Run there as root from a
-# copy of this directory; safe to run again:
-#   install.sh <stick name> <stick serial> < public-key.pem
+# Enrol a rescue stick on this host, so it can carry out signed commands here
+# (open SSH for a while, restart a service, reboot). This is the only part that
+# stays on the host; do it on a healthy host, deliberately. Reporting needs no
+# install -- use `peek` for that. Run from a copy of this directory, as root;
+# safe to run again. <serial> is the stick's (the tail of its /dev/serial/by-id
+# name).
+#   install.sh <stick name> <serial> < public-key.pem
 # Take a lost stick off with: rm /etc/necromancer/sticks/<stick name>.pem
 set -eu
 name=${1:-} serial=${2:-}
-case $name in '' | *[!a-z0-9-]*) sed -n '2,6p' "$0" >&2; exit 2 ;; esac
-case $serial in '' | *[!0-9A-F:]*) sed -n '2,6p' "$0" >&2; exit 2 ;; esac
+case $name in '' | *[!a-z0-9-]*) sed -n '2,12p' "$0" >&2; exit 2 ;; esac
+case $serial in '' | *[!0-9A-F:]*) sed -n '2,12p' "$0" >&2; exit 2 ;; esac
 [ "$(id -u)" = 0 ] || { echo "install.sh: run as root" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 key=$(mktemp)
@@ -21,4 +25,4 @@ install -m 600 "$key" "/etc/necromancer/sticks/$name.pem"
 sed "s/@SERIAL@/$serial/" "$here/99-necromancer.rules" >/etc/udev/rules.d/99-necromancer.rules
 systemctl daemon-reload
 udevadm control --reload
-echo "$(hostname): the rescue stick $name is enrolled"
+echo "$(hostname): rescue stick enrolled; now holds: $(ls /etc/necromancer/sticks | sed 's/\.pem$//' | xargs)"

@@ -1311,9 +1311,27 @@ no network or login needed. Icons (`firmware/src/icons.h`) stand in for words. L
   Its flash isn't encrypted: someone who takes it apart could read the Wi-Fi
   passwords and its key.
 
-Enrol it on a host (`teleport/install.sh` first, for `brick-ssh-open`; the
-serial is the address at the end of its `/dev/serial/by-id` name), with
-the stick in the laptop:
+A USB device can't read a computer's own state, so something on the host feeds
+the stick. There are two ways in, kept apart on purpose:
+
+**Reading a host (`host/peek`): nothing is installed.** The reporter only
+reads (`/proc`, `/sys`, and read-only commands); it writes nothing to the host,
+starts or stops no service, and is gone when you press Ctrl-C or pull the stick.
+It carries out no rescue commands, so it cannot make a host that is already in
+trouble any worse. Use it for testing and for a first look at a sick box:
+
+```bash
+necromancer/host/peek            # the stick is in this machine (sudo for more detail)
+necromancer/host/peek <host>     # the stick is in <host>: the script is piped
+                                 # over ssh and runs from memory, never saved there
+```
+
+**Enrolling a host (`host/install.sh`): the one lasting step, and the only one
+that can act.** Do it on a healthy host, deliberately: it stores the stick's
+public key and a udev rule so that plugging the stick in later starts a
+`--rescue` reporter (the one that can open SSH or restart a service). Run
+`teleport/install.sh` first, for `brick-ssh-open`. The serial is the tail of
+the stick's `/dev/serial/by-id` name.
 
 ```bash
 stick=$(ls /dev/serial/by-id/*Espressif_USB_JTAG*)

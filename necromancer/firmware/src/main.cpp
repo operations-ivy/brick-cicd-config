@@ -321,7 +321,7 @@ void drawReport() {
         canvas.setTextColor(colour::text);
         int top = wrapped("Plug me into a host.", 40);
         canvas.setTextColor(colour::dim);
-        wrapped("Waiting for its report...", top + 6);
+        wrapped(millis() < 45000 ? "Waiting for its report..." : "No report. This host isn't set up for me, or Linux isn't running.", top + 6);
         placeFooter(haveCard ? "SD card ready" : "no SD card");
         return;
     }
