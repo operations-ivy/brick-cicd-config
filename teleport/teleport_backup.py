@@ -23,6 +23,7 @@ import tempfile
 import time
 from collections.abc import Sequence
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 DATABASES = ("backend/sqlite.db", "proc/sqlite.db")
@@ -56,14 +57,24 @@ def seal(staging: Path, archive: Path, encrypt: Sequence[str]) -> None:
     partial = archive.with_name(archive.name + ".partial")
     try:
         with partial.open("wb") as sink, subprocess.Popen(encrypt, stdin=subprocess.PIPE, stdout=sink) as proc:
-            with tarfile.open(fileobj=proc.stdin, mode="w|gz") as tar:
-                tar.add(staging, arcname="teleport")
-            proc.stdin.close()
+            try:
+                with tarfile.open(fileobj=proc.stdin, mode="w|gz") as tar:
+                    tar.add(staging, arcname="teleport")
+                proc.stdin.close()
+            except BrokenPipeError as error:  # the encryptor died: its exit code says more
+                raise RuntimeError(f"{encrypt[0]} exited {proc.wait()}") from error
         if proc.returncode:
             raise RuntimeError(f"{encrypt[0]} exited {proc.returncode}")
         partial.replace(archive)
     finally:
         partial.unlink(missing_ok=True)
+
+
+def positive(text: str) -> int:
+    """An argparse type: `--keep 0` would delete the copy just made."""
+    if (value := int(text)) < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
 
 
 def prune(dest: Path, keep: int) -> None:
@@ -75,7 +86,7 @@ def push(archive: Path, host: str, keep: int, staging: Path) -> None:
     """Copy the archive to host as USER, and keep the newest `keep` there."""
     identity = staging / "identity"
     subprocess.run(["tctl", "auth", "sign", f"--user={USER}", "--format=file", "--ttl=5m", f"--out={identity}"],
-                   check=True, timeout=60, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                   check=True, timeout=60, stdout=subprocess.DEVNULL)
     env = {**os.environ, "TELEPORT_HOME": str(staging / "tsh")}
     tsh = ["tsh", "-i", str(identity), f"--proxy={PROXY}"]
     subprocess.run([*tsh, "scp", "--quiet", str(archive), f"{USER}@{host}:{archive.name}"],
@@ -87,7 +98,7 @@ def push(archive: Path, host: str, keep: int, staging: Path) -> None:
 def cert_expiry(cert: Path) -> float:
     end = subprocess.run(["openssl", "x509", "-in", str(cert), "-noout", "-enddate", "-dateopt", "iso_8601"],
                          check=True, capture_output=True, text=True).stdout.strip().removeprefix("notAfter=")
-    return time.mktime(time.strptime(end, "%Y-%m-%d %H:%M:%SZ")) - time.timezone
+    return datetime.fromisoformat(end).timestamp()
 
 
 def write_metric(textfile_dir: Path, name: str, value: float) -> None:
@@ -101,7 +112,7 @@ def write_metric(textfile_dir: Path, name: str, value: float) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dest", type=Path, default=Path("/srv/ssd1/backups/teleport"))
-    parser.add_argument("--keep", type=int, default=30)
+    parser.add_argument("--keep", type=positive, default=30)
     parser.add_argument("--remote-host")
     parser.add_argument("--data-dir", type=Path, default=Path("/var/lib/teleport"))
     parser.add_argument("--config", type=Path, default=Path("/etc/teleport.yaml"))

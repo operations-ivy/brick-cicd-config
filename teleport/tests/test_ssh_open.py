@@ -17,7 +17,7 @@ class SshOpen(unittest.TestCase):
         self.log = self.bin / "log"
         self.log.touch()
 
-    def run_open(self, *args: str, enabled: bool, timer_works: bool = True) -> subprocess.CompletedProcess:
+    def run_open(self, *args: str, enabled: bool, timer_works: bool = True) -> subprocess.CompletedProcess[str]:
         fakes = {
             "systemctl": f'echo "systemctl $*" >>"{self.log}"\n[ "$1" != is-enabled ] || exit {0 if enabled else 1}\n',
             "systemd-run": f'echo "systemd-run $*" >>"{self.log}"\nexit {0 if timer_works else 1}\n',

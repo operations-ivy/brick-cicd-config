@@ -1,0 +1,98 @@
+"""brick_rescue.py: who may run what, with real keys, and what the report says."""
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "host"))
+import brick_rescue as rescue  # noqa: E402
+
+
+class Commands(unittest.TestCase):
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.tmp = Path(scratch.name)
+        self.sticks = self.tmp / "sticks"
+        self.sticks.mkdir()
+        self.enrolled, self.stranger = self.new_key("enrolled"), self.new_key("stranger")
+        subprocess.run(["openssl", "pkey", "-in", self.enrolled, "-pubout", "-out", self.sticks / "stick-1.pem"], check=True)
+        self.guard = rescue.Guard("host-1", self.sticks)
+
+    def new_key(self, name: str) -> Path:
+        path = self.tmp / f"{name}.key"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", path],
+                       check=True, capture_output=True)
+        return path
+
+    def request(self, nonce: str, command: str = "open-ssh", host: str = "host-1", key: Path | None = None) -> dict[str, object]:
+        signature = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key or self.enrolled],
+                                   input=f"brick-rescue|{host}|{nonce}|{command}".encode(), check=True, capture_output=True).stdout
+        return {"type": "command", "command": command, "nonce": nonce, "signature": signature.hex()}
+
+    def allowed(self, request: dict[str, object]) -> bool:
+        return self.guard.allow(request)[0] is not None
+
+    def test_an_enrolled_stick_may(self) -> None:
+        argv, stick = self.guard.allow(self.request(self.guard.fresh_nonce()))
+        self.assertEqual((argv, stick), (rescue.COMMANDS["open-ssh"], "stick-1"))
+
+    def test_a_request_works_once(self) -> None:
+        request = self.request(self.guard.fresh_nonce())
+        self.assertTrue(self.allowed(request))
+        self.assertFalse(self.allowed(request))
+
+    def test_an_old_nonce_expires(self) -> None:
+        request = self.request(self.guard.fresh_nonce())
+        self.guard.fresh_nonce()
+        self.guard.fresh_nonce()
+        self.assertFalse(self.allowed(request))
+
+    def test_refusals(self) -> None:
+        cases = {
+            "a stick nobody enrolled": lambda nonce: self.request(nonce, key=self.stranger),
+            "a signature for another host": lambda nonce: self.request(nonce, host="host-2"),
+            "another command's signature": lambda nonce: {**self.request(nonce, "restart-teleport"), "command": "reboot"},
+            "a command not on the list": lambda nonce: self.request(nonce, "rm -rf /"),
+            "a nonce that was never sent": lambda _: self.request("0" * 32),
+            "no signature": lambda nonce: {"type": "command", "command": "open-ssh", "nonce": nonce},
+            "a signature that isn't hex": lambda nonce: {**self.request(nonce), "signature": "zz"},
+        }
+        for name, make in cases.items():
+            with self.subTest(name):
+                self.assertFalse(self.allowed(make(self.guard.fresh_nonce())))
+
+
+class Report(unittest.TestCase):
+    def test_remount_ro_is_not_read_only(self) -> None:
+        self.assertFalse(rescue.root_is_read_only("/dev/sda2 / ext4 rw,relatime,errors=remount-ro 0 0\n/dev/loop0 /snap squashfs ro 0 0\n"))
+        self.assertTrue(rescue.root_is_read_only("/dev/sda2 / ext4 ro,relatime 0 0\n"))
+
+    def test_secrets_are_masked(self) -> None:
+        for line in ("login password=hunter2 failed", 'api_key: "hunter2 x"', "Authorization: Bearer hunter2"):
+            with self.subTest(line):
+                self.assertNotIn("hunter2", rescue.SECRETISH.sub(r"\1<hidden>", line))
+
+    def test_it_fits_the_stick(self) -> None:
+        report = rescue.make_report("host-1", "00")
+        for page in report["pages"]:
+            self.assertLessEqual(len(page["rows"]), rescue.ROWS)
+            for row in page["rows"]:
+                self.assertLessEqual(len(row["text"]), rescue.COLUMNS)
+                self.assertTrue(row["text"].isascii())
+
+    def test_a_broken_check_leaves_the_rest(self) -> None:
+        def broken() -> rescue.Page:
+            raise OSError("disk gone")
+        broken.__name__ = "health"
+        original, rescue.health = rescue.health, broken
+        self.addCleanup(setattr, rescue, "health", original)
+        report = rescue.make_report("host-1", "00")
+        self.assertEqual(report["level"], "bad")
+        self.assertEqual([page["title"] for page in report["pages"]], ["Health", "Services", "Network", "Last errors"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,11 +1,13 @@
 """teleport_backup.py's local half, against real SQLite files and `cat` for age."""
 
 import sqlite3
+import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -44,9 +46,17 @@ class Backup(unittest.TestCase):
 
     def test_a_failed_encryption_leaves_no_archive(self) -> None:
         archive = self.tmp / "teleport-1.tar.gz.age"
-        with self.assertRaises((RuntimeError, BrokenPipeError)):
+        with self.assertRaises(RuntimeError):
             backup.seal(self.staging, archive, ["false"])
         self.assertEqual(list(self.tmp.glob("teleport-*")), [])
+
+    def test_the_certificate_date_is_utc(self) -> None:
+        cert = self.tmp / "cert.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                        "-keyout", str(self.tmp / "key.pem"), "-out", str(cert), "-subj", "/CN=test",
+                        "-not_before", "20260101000000Z", "-not_after", "20260701120000Z"],
+                       check=True, capture_output=True)
+        self.assertEqual(backup.cert_expiry(cert), datetime(2026, 7, 1, 12, tzinfo=UTC).timestamp())
 
     def test_prune_keeps_the_newest(self) -> None:
         for day in range(1, 6):
