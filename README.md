@@ -1297,6 +1297,9 @@ no network or login needed. Icons (`firmware/src/icons.h`) stand in for words. L
   (`/necromancer/`) once per plug-in, and served read-only on the LAN at the
   address on the screen (plain HTTP, no login; lines that look like passwords or
   tokens are masked).
+- **Turning it:** hold BOOT, choose "Rotate screen", and the two circular
+  arrows turn the display 90 degrees a time (tap to pick a direction, hold to
+  turn); every page reflows and the choice is kept across unplugging.
 - **On a phone:** hold BOOT, choose "Phone Wi-Fi" and scan the QR code. The
   stick starts its own WPA2 network, `necromancer`, whose page adds processes,
   drives, routes and the kernel's and Teleport's logs. It works without the

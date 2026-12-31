@@ -34,8 +34,9 @@ constexpr uint32_t blue = 0x3e9fe1, violet = 0x9b60e4, ok = 0x6fb3a0, warn = 0xc
 constexpr int kButton = 0, kLight = 38;
 constexpr uint32_t kHoldMs = 900, kStaleMs = 90000;
 constexpr int kPinDigits = 4, kPinTries = 5;
-constexpr int kWidth = 172, kHeight = 320, kMargin = 6, kLine = 17;  // portrait, the USB plug at one end
-constexpr int kFooter = kHeight - 2 * kLine - 3;
+constexpr int kNativeW = 172, kNativeH = 320, kMargin = 6, kLine = 17;  // the panel's own size
+int kWidth = kNativeW, kHeight = kNativeH;  // the canvas now, which rotation may swap
+int kFooter = kNativeH - 2 * kLine - 3;
 
 class Screen : public lgfx::LGFX_Device {
     lgfx::Panel_ST7789 panel;
@@ -56,8 +57,8 @@ class Screen : public lgfx::LGFX_Device {
         auto glass = panel.config();
         glass.pin_cs = 42;
         glass.pin_rst = 39;
-        glass.panel_width = kWidth;
-        glass.panel_height = kHeight;
+        glass.panel_width = kNativeW;
+        glass.panel_height = kNativeH;
         glass.offset_x = 34;
         glass.invert = true;
         glass.readable = false;
@@ -82,10 +83,10 @@ constexpr Rescue kRescues[] = {
 };
 constexpr int kRescueCount = sizeof(kRescues) / sizeof(kRescues[0]);
 
-constexpr int kPhoneItem = kRescueCount, kBackItem = kRescueCount + 1;
+constexpr int kPhoneItem = kRescueCount, kRotateItem = kRescueCount + 1, kBackItem = kRescueCount + 2;
 constexpr char kPhoneNetwork[] = "necromancer";
 
-enum class View { report, menu, pin, message, phone };
+enum class View { report, menu, pin, message, phone, rotate };
 
 Screen screen;
 LGFX_Sprite canvas(&screen);
@@ -96,7 +97,7 @@ mbedtls_pk_context key;
 JsonDocument report;
 String line, nonce, host, message;
 View view = View::report;
-int page = 0, choice = 0, pinAt = 0;
+int page = 0, choice = 0, pinAt = 0, rotation = 2, turnChoice = 0;
 char pinTyped[kPinDigits + 1], pinFirst[kPinDigits + 1];
 bool choosingPin = false, confirmingPin = false, haveCard = false, phoneOn = false, dirty = true;
 uint32_t reportAt = 0, messageUntil = 0;
@@ -234,6 +235,8 @@ void pinDone() {
     say("Too many tries. This stick's key is erased; enrol it again.", 15000);
 }
 
+void applyRotation(int turn);
+
 void pressed(bool held) {
     dirty = true;
     switch (view) {
@@ -246,7 +249,13 @@ void pressed(bool held) {
             if (!held) choice = (choice + 1) % (kBackItem + 1);
             else if (choice == kBackItem) view = View::report;
             else if (choice == kPhoneItem) view = View::phone, phoneWifi(true);
+            else if (choice == kRotateItem) turnChoice = 1, view = View::rotate;
             else askPin(!store.isKey("pin"));
+            break;
+        case View::rotate:
+            if (!held) turnChoice = (turnChoice + 1) % 3;  // counter-clockwise, clockwise, back
+            else if (turnChoice == 2) choice = 0, view = View::menu;
+            else applyRotation(rotation + (turnChoice == 1 ? 1 : -1));  // stay here to keep turning
             break;
         case View::phone:
             view = View::report;
@@ -387,17 +396,64 @@ void drawReport() {
     placeFooter(stale ? "host went quiet" : host);
 }
 
+const char* menuLabel(int item) {
+    if (item == kBackItem) return "Back";
+    if (item == kRotateItem) return "Rotate screen";
+    if (item == kPhoneItem) return "Phone Wi-Fi";
+    return kRescues[item].label;
+}
+
 void drawMenu() {
     bar("Rescue", "", colour::violet);
-    canvas.setTextColor(colour::dim);
-    canvas.drawString(host, kMargin, 33);
-    for (int item = 0; item <= kBackItem; item++) {
-        int top = 62 + item * 30;
-        if (item == choice) canvas.fillRect(0, top - 5, kWidth, 28, colour::blue);
+    int count = kBackItem + 1, rowStep = 26, startTop = 52;
+    int visible = (kFooter - startTop) / rowStep;
+    if (visible < 1) visible = 1;
+    int first = count <= visible ? 0 : min(max(choice - visible / 2, 0), count - visible);  // keep the choice in view
+    for (int item = first; item < first + visible && item < count; item++) {
+        int top = startTop + (item - first) * rowStep;
+        if (item == choice) canvas.fillRect(0, top - 4, kWidth, rowStep - 2, colour::blue);
         canvas.setTextColor(item == choice ? colour::back : colour::text);
-        canvas.drawString(item == kBackItem ? "Back" : item == kPhoneItem ? "Phone Wi-Fi" : kRescues[item].label, kMargin, top);
+        canvas.drawString(menuLabel(item), kMargin, top);
     }
+    if (first + visible < count) canvas.fillTriangle(kWidth - 12, kFooter - 6, kWidth - 4, kFooter - 6, kWidth - 8, kFooter, colour::dim);
     footer("tap:  next", "hold: choose");
+}
+
+// A circular arrow, drawn point by point so it doesn't depend on arc-angle
+// conventions: a dim full track, a bright sweep, and a filled arrowhead.
+void arcArrow(int cx, int cy, int radius, bool clockwise, bool chosen) {
+    const float pi = 3.14159265f, top = -pi / 2, gap = 0.95f;  // the opening sits at the top
+    int thick = max(4, radius / 4);
+    uint32_t ink = chosen ? colour::blue : colour::dim;
+    for (float step = 0; step <= 2 * pi; step += 0.04f)  // the track
+        canvas.fillCircle(cx + radius * cosf(step), cy + radius * sinf(step), 1, colour::raised);
+    float from = top + gap / 2, to = top - gap / 2 + 2 * pi;  // clockwise sweep (angle grows clockwise, y is down)
+    for (float step = from; step <= to; step += 0.02f) {
+        float at = clockwise ? step : 2 * top - step;  // mirror for counter-clockwise
+        canvas.fillCircle(cx + radius * cosf(at), cy + radius * sinf(at), thick / 2.0f, ink);
+    }
+    float head = clockwise ? from : 2 * top - from;         // the moving end, where the head points
+    float tangent = head + (clockwise ? -pi / 2 : pi / 2);  // along the direction of travel
+    float hx = cx + radius * cosf(head), hy = cy + radius * sinf(head);
+    float wing = thick + 6, nose = thick + 9;
+    canvas.fillTriangle(hx + nose * cosf(tangent), hy + nose * sinf(tangent),
+                        hx + wing * cosf(head), hy + wing * sinf(head),
+                        hx - wing * cosf(head), hy - wing * sinf(head), ink);
+}
+
+void drawRotate() {
+    bar("Rotate", "", colour::violet);
+    int midY = (30 + kFooter - 24) / 2;
+    int leftX = kWidth / 4, rightX = 3 * kWidth / 4;
+    int radius = min(kWidth / 4 - 10, (kFooter - 24 - 40) / 2);
+    if (radius > 54) radius = 54;
+    arcArrow(leftX, midY, radius, false, turnChoice == 0);   // counter-clockwise
+    arcArrow(rightX, midY, radius, true, turnChoice == 1);   // clockwise
+    if (turnChoice == 2) canvas.fillRect(0, kFooter - 24, kWidth, 22, colour::blue);
+    canvas.setFont(&Terminus16);
+    canvas.setTextColor(turnChoice == 2 ? colour::back : colour::dim);
+    canvas.drawCenterString("Back", kWidth / 2, kFooter - 22);
+    footer(turnChoice == 2 ? "hold: back" : "hold: turn the screen", "tap:  choose");
 }
 
 void drawPin() {
@@ -407,11 +463,12 @@ void drawPin() {
         canvas.drawString(host, kMargin, 40 + kLine);
     }
     canvas.setFont(&Terminus24);
+    int boxes = kPinDigits * 40 - 6, originX = (kWidth - boxes) / 2, boxY = (30 + kFooter) / 2 - 21;
     for (int digit = 0; digit < kPinDigits; digit++) {
-        int left = 9 + digit * 40;
-        canvas.drawRect(left, 120, 34, 42, digit == pinAt ? colour::blue : colour::dim);
+        int left = originX + digit * 40;
+        canvas.drawRect(left, boxY, 34, 42, digit == pinAt ? colour::blue : colour::dim);
         canvas.setTextColor(colour::text);
-        canvas.drawCenterString(digit < pinAt ? "*" : digit == pinAt ? String(pinTyped[digit]) : String(""), left + 17, 129);
+        canvas.drawCenterString(digit < pinAt ? "*" : digit == pinAt ? String(pinTyped[digit]) : String(""), left + 17, boxY + 9);
     }
     canvas.setFont(&Terminus16);
     footer("tap:  count up", "hold: next digit");
@@ -420,13 +477,17 @@ void drawPin() {
 void drawPhone() {
     bar("Phone Wi-Fi", "", colour::blue);
     String password = phonePassword();
-    canvas.fillRect(6, 34, 160, 160, 0xFFFFFF);
-    canvas.qrcode("WIFI:T:WPA;S:" + String(kPhoneNetwork) + ";P:" + password + ";;", 14, 42, 144, 3);
+    int side = min(kWidth - 2 * kMargin, kFooter - 34 - 3 * kLine - 8);  // leave room for three lines
+    if (side > 170) side = 170;
+    int originX = (kWidth - side) / 2;
+    canvas.fillRect(originX, 34, side, side, 0xFFFFFF);
+    canvas.qrcode("WIFI:T:WPA;S:" + String(kPhoneNetwork) + ";P:" + password + ";;", originX + 6, 40, side - 12, 3);
+    int textTop = 34 + side + 6;
     canvas.setTextColor(colour::text);
-    canvas.drawString(kPhoneNetwork, kMargin, 202);
-    canvas.drawString(password, kMargin, 202 + kLine);
+    canvas.drawString(kPhoneNetwork, kMargin, textTop);
+    canvas.drawString(password, kMargin, textTop + kLine);
     canvas.setTextColor(colour::dim);
-    canvas.drawString("then " + WiFi.softAPIP().toString(), kMargin, 202 + 2 * kLine + 6);
+    canvas.drawString("then " + WiFi.softAPIP().toString(), kMargin, textTop + 2 * kLine);
     footer("tap:  back", "hold: turn off");
 }
 
@@ -437,6 +498,7 @@ void draw() {
     else if (view == View::menu) drawMenu();
     else if (view == View::pin) drawPin();
     else if (view == View::phone) drawPhone();
+    else if (view == View::rotate) drawRotate();
     else {
         bar("necromancer", "", colour::blue);
         canvas.setTextColor(colour::text);
@@ -524,6 +586,12 @@ void received(const String& text) {
     }
 #ifdef STICK_DEBUG
     else if (type == "press") pressed(in["held"] | false);
+    else if (type == "rotate") applyRotation(in["turn"] | 2);
+    else if (type == "view") {  // jump straight to a page for a screenshot
+        String want = in["name"] | "report";
+        view = want == "menu" ? View::menu : want == "pin" ? View::pin : want == "phone" ? View::phone : want == "rotate" ? View::rotate : View::report;
+        choice = in["choice"] | 0; turnChoice = in["turn"] | 1; dirty = true;
+    }
     else if (type == "phone-page") Serial.println("PAGE " + hex(reinterpret_cast<const uint8_t*>(webPage(true).c_str()), webPage(true).length()));
     else if (type == "files") {
         File folder = SD_MMC.open(in["path"] | "/");
@@ -586,18 +654,31 @@ void startWeb() {
     web.begin();
 }
 
+// Point the panel a quarter-turn at a time and resize the canvas to match, so
+// every page reflows. Kept in NVS, so it survives an unplug.
+void applyRotation(int turn) {
+    rotation = (turn % 4 + 4) % 4;
+    screen.setRotation(rotation);
+    kWidth = screen.width();
+    kHeight = screen.height();
+    kFooter = kHeight - 2 * kLine - 3;
+    canvas.deleteSprite();
+    canvas.createSprite(kWidth, kHeight);
+    store.putInt("rot", rotation);
+    dirty = true;
+}
+
 void setup() {
     Serial.setRxBufferSize(32768);
     Serial.setTxTimeoutMs(50);  // don't hang where nobody reads the port
     Serial.begin(115200);
     pinMode(kButton, INPUT_PULLUP);
     screen.init();
-    screen.setRotation(2);  // upright portrait; 0 is the same upside down
     screen.setBrightness(160);
     canvas.setColorDepth(16);
     canvas.setPsram(true);
-    canvas.createSprite(kWidth, kHeight);
     store.begin("rescue");
+    applyRotation(store.getInt("rot", 2));  // 2 is upright portrait
     SD_MMC.setPins(14, 15, 16, 18, 17, 21);
     haveCard = SD_MMC.begin("/sdcard", false, false);
     WiFi.setHostname("necromancer");
