@@ -100,6 +100,9 @@ int page = 0, choice = 0, pinAt = 0;
 char pinTyped[kPinDigits + 1], pinFirst[kPinDigits + 1];
 bool choosingPin = false, confirmingPin = false, haveCard = false, phoneOn = false, dirty = true;
 uint32_t reportAt = 0, messageUntil = 0;
+constexpr int kHistory = 72;
+int8_t cpuHist[kHistory], memHist[kHistory];
+int histHead = 0, histCount = 0;
 
 int randomBytes(void*, unsigned char* out, size_t size) {
     esp_fill_random(out, size);
@@ -314,6 +317,36 @@ void placeFooter(const String& upper) {
     else drawIcon("no", kMargin + 18, kFooter + kLine + 1, colour::dim);
 }
 
+// A slim gauge: a track with `fill` percent lit in the row's colour.
+void gauge(int left, int top, int width, int fill, uint32_t ink) {
+    canvas.fillRect(left, top, width, 4, colour::raised);
+    int lit = width * (fill < 0 ? 0 : fill > 100 ? 100 : fill) / 100;
+    if (lit > 0) canvas.fillRect(left, top, lit, 4, ink);
+}
+
+// A filled line graph of one ring buffer, oldest to newest, 0..100 up the box.
+void sparkline(const String& label, const int8_t* ring, int top, int height) {
+    int left = kMargin + 34, width = kWidth - kMargin - left;
+    canvas.setFont(&Terminus16);
+    canvas.setTextColor(colour::dim);
+    canvas.drawString(label, kMargin, top + height - 14);
+    canvas.drawRect(left, top, width, height, colour::raised);
+    int previousX = -1, previousY = -1;
+    for (int at = 0; at < histCount; at++) {
+        int index = (histHead - histCount + at + kHistory * 2) % kHistory;
+        int value = ring[index];
+        if (value < 0) continue;
+        int x = left + (histCount <= 1 ? width : width * at / (histCount - 1));
+        int y = top + height - 1 - (height - 2) * (value > 100 ? 100 : value) / 100;
+        uint32_t ink = value >= 90 ? colour::bad : value >= 70 ? colour::warn : colour::ok;
+        canvas.drawLine(x, top + height - 1, x, y, (ink & 0xfefefe) >> 1);  // dim area under the curve
+        if (previousX >= 0) canvas.drawLine(previousX, previousY, x, y, ink);
+        canvas.fillRect(x - (x == left + width ? 1 : 0), y - 1, 2, 2, ink);  // the point
+        previousX = x;
+        previousY = y;
+    }
+}
+
 void drawReport() {
     JsonArray pages = report["pages"];
     if (pages.isNull() || !pages.size()) {
@@ -329,6 +362,7 @@ void drawReport() {
     JsonObject shown = pages[page];
     bool stale = millis() - reportAt > kStaleMs;
     bar(shown["title"] | "", String(page + 1) + "/" + pages.size(), stale ? colour::dim : levelColour(shown["level"] | "ok"));
+    bool health = !strcmp(shown["title"] | "", "Health");
     int top = 33;
     for (JsonObject row : shown["rows"].as<JsonArray>()) {
         uint32_t ink = !strcmp(row["level"] | "", "ok") ? colour::text : levelColour(row["level"] | "ok");
@@ -336,7 +370,19 @@ void drawReport() {
         if (top + kLine > kFooter) break;
         bool icon = drawIcon(row["icon"] | "", kMargin, top + 1, ink);
         bool mark = drawIcon(row["mark"] | "", kWidth - kMargin - kIconSize, top + 1, ink);
-        top = wrapped(row["text"] | "", top, icon ? kMargin + 18 : kMargin, mark ? kWidth - kMargin - 16 : kWidth - kMargin) + 2;
+        top = wrapped(row["text"] | "", top, icon ? kMargin + 18 : kMargin, mark ? kWidth - kMargin - 16 : kWidth - kMargin);
+        if (row["fill"].is<int>()) {
+            gauge(icon ? kMargin + 18 : kMargin, top, kWidth - kMargin - (icon ? kMargin + 18 : kMargin), row["fill"] | 0, ink);
+            top += 6;
+        }
+        top += 2;
+    }
+    // Two live sparklines fill the room left on the Health page.
+    if (health && histCount > 1 && kFooter - top >= 40) {
+        int height = (kFooter - top - 6) / 2;
+        if (height > 40) height = 40;
+        sparkline("CPU", cpuHist, top + 2, height);
+        sparkline("MEM", memHist, top + 6 + height, height);
     }
     placeFooter(stale ? "host went quiet" : host);
 }
@@ -457,6 +503,19 @@ void received(const String& text) {
         nonce = in["nonce"] | "";
         reportAt = millis();
         saveReport();
+        int cpu = -1, mem = -1;
+        for (JsonObject page : report["pages"].as<JsonArray>())
+            if (!strcmp(page["title"] | "", "Health"))
+                for (JsonObject row : page["rows"].as<JsonArray>()) {
+                    if (!strcmp(row["icon"] | "", "chip")) cpu = row["fill"] | -1;
+                    if (!strcmp(row["icon"] | "", "memory")) mem = row["fill"] | -1;
+                }
+        if (cpu >= 0 || mem >= 0) {
+            cpuHist[histHead] = cpu;
+            memHist[histHead] = mem;
+            histHead = (histHead + 1) % kHistory;
+            if (histCount < kHistory) histCount++;
+        }
         dirty = true;
     } else if (type == "result") {
         say(in["text"] | "Done.", 15000);

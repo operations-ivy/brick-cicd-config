@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
@@ -85,6 +86,9 @@ class Report(unittest.TestCase):
             for row in page["rows"]:
                 self.assertLessEqual(len(row["text"]), necromancer.COLUMNS)
                 self.assertTrue(row["text"].isascii())
+                self.assertLessEqual(set(row), {"text", "level", "icon", "mark", "fill"})
+                if "fill" in row:
+                    self.assertTrue(0 <= row["fill"] <= 100)
         self.assertLess(len(json.dumps(report)), 30000)  # the firmware drops longer lines
 
     def test_the_stick_has_every_icon(self) -> None:
@@ -117,29 +121,38 @@ class Report(unittest.TestCase):
 
 class Logs(unittest.TestCase):
     class Stub:
-        def __init__(self, replies):
-            self.sent = []
+        def __init__(self, replies: list[dict[str, object]]) -> None:
+            self.sent: list[dict[str, object]] = []
             self.replies = replies
-        def send(self, message):
+
+        def send(self, message: dict[str, object]) -> None:
             self.sent.append(message)
-        def messages(self, seconds):
+
+        def messages(self, seconds: float) -> Iterator[dict[str, object]]:
             yield from self.replies
             raise OSError("stop")
 
-    def logs(self, port):
-        return [m["text"] for m in port.sent if m.get("type") == "log"]
+    def logs(self, port: "Logs.Stub") -> list[str]:
+        return [message["text"] for message in port.sent if message.get("type") == "log"]
 
-    def test_it_logs_that_it_started_read_only(self):
+    def test_it_logs_that_it_started_read_only(self) -> None:
         port = self.Stub([])
         with self.assertRaises(OSError):
             necromancer.serve(port, necromancer.Guard("host-1", Path("/nope")), rescue=False, dry_run=False)
         self.assertTrue(any("read-only" in line for line in self.logs(port)))
 
-    def test_a_rescue_outcome_is_logged(self):
+    def test_read_only_refuses_a_command(self) -> None:
+        port = self.Stub([{"type": "command", "command": "reboot"}])
+        with mock.patch.object(necromancer, "run_rescue") as run, self.assertRaises(OSError):
+            necromancer.serve(port, necromancer.Guard("host-1", Path("/nope")), rescue=False, dry_run=False)
+        run.assert_not_called()
+        self.assertIn("only reads", " ".join(str(message.get("text", "")) for message in port.sent))
+
+    def test_a_rescue_outcome_is_logged(self) -> None:
         port = self.Stub([{"type": "command", "command": "reboot", "nonce": "x", "signature": "00"}])
         with self.assertRaises(OSError):
             necromancer.serve(port, necromancer.Guard("host-1", Path("/nope")), rescue=True, dry_run=True)
-        self.assertTrue(any("reboot:" in line for line in self.logs(port)))
+        self.assertIn("reboot: Refused: that request is too old. Try again.", self.logs(port))
 
 
 class RunsSafely(unittest.TestCase):

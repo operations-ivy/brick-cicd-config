@@ -1292,9 +1292,11 @@ shows that host's health, services, network and last errors in portrait, with
 no network or login needed. Icons (`firmware/src/icons.h`) stand in for words. Linux has to be running on the host.
 
 - **Reading it:** tap BOOT for the next page; the light is green, yellow or
-  red. The full report is saved on the card (`/necromancer/`) once per
-  plug-in, and served read-only on the LAN at the address on the screen
-  (plain HTTP, no login; lines that look like passwords or tokens are masked).
+  red. Health draws a gauge bar under each measured row and two live sparklines
+  (CPU and memory, as reports arrive). The full report is saved on the card
+  (`/necromancer/`) once per plug-in, and served read-only on the LAN at the
+  address on the screen (plain HTTP, no login; lines that look like passwords or
+  tokens are masked).
 - **On a phone:** hold BOOT, choose "Phone Wi-Fi" and scan the QR code. The
   stick starts its own WPA2 network, `necromancer`, whose page adds processes,
   drives, routes and the kernel's and Teleport's logs. It works without the

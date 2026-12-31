@@ -58,9 +58,13 @@ class Row:
     icon: str = ""
     short: str = ""
     mark: str = ""
+    fill: int | None = None  # 0-100, for the stick's gauge bar and sparklines
 
-    def for_screen(self) -> dict[str, str]:
-        return {"text": fitted(self.short or self.text), "level": self.level, "icon": self.icon, "mark": self.mark}
+    def for_screen(self) -> dict[str, object]:
+        row: dict[str, object] = {"text": fitted(self.short or self.text), "level": self.level, "icon": self.icon, "mark": self.mark}
+        if self.fill is not None:
+            row["fill"] = max(0, min(100, self.fill))
+        return row
 
 
 @dataclass
@@ -98,20 +102,20 @@ def health() -> Page:
     lasted = f"{int(up // 86400)}d {int(up % 86400 // 3600)}h {int(up % 3600 // 60)}m"
     page.rows.append(Row(f"up {lasted}", "warn" if up < 600 else "ok", "clock", lasted))
     load, cores = os.getloadavg()[0], os.cpu_count() or 1
-    page.rows.append(Row(f"load {load:.1f} on {cores} cores", grade(load / cores, 1.5, 4), "chip", f"{load:.1f} on {cores} cores"))
+    page.rows.append(Row(f"load {load:.1f} on {cores} cores", grade(load / cores, 1.5, 4), "chip", f"{load:.1f} on {cores} cores", fill=round(100 * load / cores)))
     memory = {name: int(rest.split()[0]) for name, rest in
               (line.split(":") for line in Path("/proc/meminfo").read_text().splitlines())}
     used = 100 * (1 - memory["MemAvailable"] / memory["MemTotal"])
-    page.rows.append(Row(f"memory {used:.0f}% used", grade(used, 88, 96), "memory", f"{used:.0f}% used"))
+    page.rows.append(Row(f"memory {used:.0f}% used", grade(used, 88, 96), "memory", f"{used:.0f}% used", fill=round(used)))
     disk = shutil.disk_usage("/")
     full = 100 * disk.used / (disk.used + disk.free)
     space = f"{full:.0f}% full, {disk.free / 1e9:.0f} GB free"
-    page.rows.append(Row(f"disk / {space}", grade(full, 85, 95), "disk", space.replace(" full", "")))
+    page.rows.append(Row(f"disk / {space}", grade(full, 85, 95), "disk", space.replace(" full", ""), fill=round(full)))
     if root_is_read_only(Path("/proc/mounts").read_text()):
         page.rows.append(Row("disk / is READ-ONLY", "bad", "disk", "READ-ONLY"))
     heat = [int(zone.read_text()) / 1000 for zone in Path("/sys/class/thermal").glob("thermal_zone*/temp") if zone.is_file()]
     if heat:
-        page.rows.append(Row(f"hottest sensor {max(heat):.0f} C", grade(max(heat), 78, 88), "heat", f"{max(heat):.0f} C"))
+        page.rows.append(Row(f"hottest sensor {max(heat):.0f} C", grade(max(heat), 78, 88), "heat", f"{max(heat):.0f} C", fill=round(max(heat))))
     if throttled := (output("vcgencmd", "get_throttled") or "").removeprefix("throttled="):  # Pis only
         flags = int(throttled, 16)
         if flags & 1:
@@ -342,7 +346,16 @@ def run_rescue(argv: Sequence[str]) -> str:
     return (said[-1] if said else "Done.") if done.returncode == 0 else f"Failed: {said[-1] if said else done.returncode}"
 
 
-def serve(port: Port, guard: Guard, rescue: bool, dry_run: bool) -> None:
+def answer(message: dict[str, object], guard: Guard, dry_run: bool) -> str:
+    """The outcome of a signed command: a refusal, what would run, or what running it said."""
+    argv, reason = guard.allow(message)
+    print(f"{message.get('command')}: {'allowed for ' if argv else ''}{reason}", flush=True)
+    if argv is None:
+        return reason
+    return f"Would run: {' '.join(argv)}" if dry_run else run_rescue(argv)
+
+
+def serve(port: Port, guard: Guard, *, rescue: bool, dry_run: bool) -> None:
     port.send({"type": "log", "host": guard.host,
                "text": f"necromancer reporting{' with --rescue' if rescue else ' (read-only)'}"})
     while True:
@@ -353,9 +366,7 @@ def serve(port: Port, guard: Guard, rescue: bool, dry_run: bool) -> None:
             if not rescue:
                 port.send({"type": "result", "text": "This reporter only reads; start it with --rescue to act."})
                 continue
-            argv, reason = guard.allow(message)
-            print(f"{message.get('command')}: {'allowed for ' if argv else ''}{reason}", flush=True)
-            outcome = reason if argv is None else f"Would run: {' '.join(argv)}" if dry_run else run_rescue(argv)
+            outcome = answer(message, guard, dry_run)
             port.send({"type": "result", "text": outcome})
             # Persist the rescue to the stick's card, so it survives the host.
             port.send({"type": "log", "host": guard.host, "text": f"{message.get('command')}: {outcome}"})
@@ -379,7 +390,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if path is None:
         print("no rescue stick found: plug it in, or name its port", file=sys.stderr)
         return 1
-    port = Port(path)
+    try:
+        port = Port(path)
+    except OSError as error:
+        print(f"can't open the stick at {path}: {error}", file=sys.stderr)
+        return 1
     if args.public_key:
         port.send({"type": "hello?"})
         for message in port.messages(5):

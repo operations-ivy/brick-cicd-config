@@ -75,15 +75,17 @@ function Mask([string]$text) {
     return [regex]::Replace($text, $Secretish, '${1}<hidden>')
 }
 
-function Row([string]$text, [string]$level = 'ok', [string]$icon = '', [string]$short = '', [string]$mark = '') {
-    @{ text = $text; level = $level; icon = $icon; short = $short; mark = $mark }
+function Row([string]$text, [string]$level = 'ok', [string]$icon = '', [string]$short = '', [string]$mark = '', [int]$fill = -1) {
+    @{ text = $text; level = $level; icon = $icon; short = $short; mark = $mark; fill = $fill }
 }
 
 # A row as the stick's narrow screen wants it: an icon in place of a word, the
 # text without it, and a tick or cross at the end.
 function ForScreen($row) {
     $shown = if ($row.short) { $row.short } else { $row.text }
-    @{ text = (Fitted $shown); level = $row.level; icon = $row.icon; mark = $row.mark }
+    $out = @{ text = (Fitted $shown); level = $row.level; icon = $row.icon; mark = $row.mark }
+    if ($row.fill -ge 0) { $out.fill = [math]::Max(0, [math]::Min(100, [int]$row.fill)) }  # gauge/sparkline
+    $out
 }
 
 # -- Reading the host. Windows-only; untested. Each returns a page hashtable.
@@ -95,18 +97,18 @@ function HealthPage {
     $lasted = '{0}d {1}h {2}m' -f [int]$span.TotalDays, $span.Hours, $span.Minutes
     $rows += Row "up $lasted" (& { if ($span.TotalMinutes -lt 10) { 'warn' } else { 'ok' } }) 'clock' $lasted
     $load = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
-    $rows += Row ("cpu {0:N0}%" -f $load) (Grade $load 80 95) 'chip' ("{0:N0}%" -f $load)
+    $rows += Row ("cpu {0:N0}%" -f $load) (Grade $load 80 95) 'chip' ("{0:N0}%" -f $load) '' ([int]$load)
     $usedPct = 100 * (1 - $os.FreePhysicalMemory / $os.TotalVisibleMemorySize)
-    $rows += Row ("memory {0:N0}% used" -f $usedPct) (Grade $usedPct 88 96) 'memory' ("{0:N0}% used" -f $usedPct)
+    $rows += Row ("memory {0:N0}% used" -f $usedPct) (Grade $usedPct 88 96) 'memory' ("{0:N0}% used" -f $usedPct) '' ([int]$usedPct)
     $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'"
     $fullPct = 100 * ($disk.Size - $disk.FreeSpace) / $disk.Size
     $free = '{0:N0} GB free' -f ($disk.FreeSpace / 1e9)
-    $rows += Row ("disk $($env:SystemDrive) {0:N0}% full, $free" -f $fullPct) (Grade $fullPct 85 95) 'disk' ("{0:N0}%, $free" -f $fullPct)
+    $rows += Row ("disk $($env:SystemDrive) {0:N0}% full, $free" -f $fullPct) (Grade $fullPct 85 95) 'disk' ("{0:N0}%, $free" -f $fullPct) '' ([int]$fullPct)
     try {
         $zone = Get-CimInstance -Namespace 'root/wmi' MSAcpi_ThermalZoneTemperature -ErrorAction Stop | Select-Object -First 1
         if ($zone) {
             $celsius = ($zone.CurrentTemperature / 10) - 273.15
-            $rows += Row ("hottest sensor {0:N0} C" -f $celsius) (Grade $celsius 78 88) 'heat' ("{0:N0} C" -f $celsius)
+            $rows += Row ("hottest sensor {0:N0} C" -f $celsius) (Grade $celsius 78 88) 'heat' ("{0:N0} C" -f $celsius) '' ([int][math]::Min(100, $celsius))
         }
     } catch { }
     $battery = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -114,7 +116,7 @@ function HealthPage {
         $charge = [int]$battery.EstimatedChargeRemaining
         $onLine = $battery.BatteryStatus -eq 2
         $power = if ($onLine) { "battery $charge%, on power" } else { "battery $charge%, unplugged" }
-        $rows += Row $power (& { if ($charge -lt 10 -and -not $onLine) { 'bad' } elseif ($charge -lt 25 -and -not $onLine) { 'warn' } else { 'ok' } }) 'power' "$charge%"
+        $rows += Row $power (& { if ($charge -lt 10 -and -not $onLine) { 'bad' } elseif ($charge -lt 25 -and -not $onLine) { 'warn' } else { 'ok' } }) 'power' "$charge%" '' $charge
     }
     @{ title = 'Health'; rows = $rows }
 }
@@ -273,10 +275,10 @@ function SampleReport {
     $pages = @(
         @{ title = 'Health'; rows = @(
             (Row 'up 1d 3h 14m' 'ok' 'clock' '1d 3h 14m'),
-            (Row 'cpu 23%' 'ok' 'chip' '23%'),
-            (Row 'memory 71% used' 'warn' 'memory' '71% used'),
-            (Row 'disk C: 48% full, 238 GB free' 'ok' 'disk' '48%, 238 GB free'),
-            (Row 'battery 64%, unplugged' 'ok' 'power' '64%')) },
+            (Row 'cpu 23%' 'ok' 'chip' '23%' '' 23),
+            (Row 'memory 71% used' 'warn' 'memory' '71% used' '' 71),
+            (Row 'disk C: 48% full, 238 GB free' 'ok' 'disk' '48%, 238 GB free' '' 48),
+            (Row 'battery 64%, unplugged' 'ok' 'power' '64%' '' 64)) },
         @{ title = 'Services'; rows = @(
             (Row 'WinDefend: Running' 'ok' '' 'WinDefend' 'yes'),
             (Row '2 stopped auto services' 'warn' '' '' 'no')) },
