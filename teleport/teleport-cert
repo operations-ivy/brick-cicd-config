@@ -1,0 +1,27 @@
+#!/bin/sh
+# Get or renew teleport.brick.nozdormu.cloud's Let's Encrypt certificate over
+# DNS-01 (Porkbun), and hand it to Teleport, which rereads it by itself.
+# Installed as /usr/local/sbin/teleport-cert; teleport-cert.timer runs it daily.
+# The keys are /etc/teleport-cert/api_key and secret_key (root, 600).
+set -eu
+name=teleport.brick.nozdormu.cloud
+state=/var/lib/teleport-cert
+export PORKBUN_API_KEY_FILE=/etc/teleport-cert/api_key
+export PORKBUN_SECRET_API_KEY_FILE=/etc/teleport-cert/secret_key
+
+lego_run() {
+    # The router drops public names that point at private addresses, so the
+    # DNS checks ask a public resolver. The address is a role, not a person.
+    /usr/local/bin/lego --accept-tos --email hostmaster@nozdormu.cloud --path "$state" \
+        --dns porkbun --dns.resolvers 1.1.1.1:53 --domains "$name" "$@"
+}
+if [ -f "$state/certificates/$name.crt" ]; then
+    lego_run renew --days 30 --no-random-sleep
+else
+    lego_run run
+fi
+install -d -m 700 /etc/teleport-tls
+for part in key crt; do
+    install -m 600 "$state/certificates/$name.$part" "/etc/teleport-tls/.$part.new"
+    mv "/etc/teleport-tls/.$part.new" "/etc/teleport-tls/teleport.$part"
+done

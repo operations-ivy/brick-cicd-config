@@ -1230,6 +1230,60 @@ datastore passed `PRAGMA integrity_check` and listed all five nodes, and the
 three sealing keys and the full TLS directory were there. The full restore
 in step 2 is what moved the control plane to sprawl-control-1 the same day.
 
+## Teleport
+
+`teleport/`: the way into the hosts that is replacing SSH. **SSH is still on
+everywhere** until the user says otherwise; nothing here turns it off.
+
+- **The server** (auth and proxy) is a systemd service on sprawl-worker-3, not
+  a pod: it's how the cluster gets fixed, so it can't need the cluster.
+  `https://teleport.brick.nozdormu.cloud:3080`, LAN only, past the front door;
+  the router's host table points that name at 192.168.1.165.
+- **Agents** dial out to it, so they need no inbound port.
+- **The certificate** is Let's Encrypt over DNS-01 (`teleport-cert.timer`), by
+  upstream's `lego`: Debian's lacks the Porkbun provider. Porkbun's keys are
+  `/etc/teleport-cert/api_key` and `secret_key` (root, 600).
+- **Versions** are pinned in `VERSION` and held in apt. Upgrade the server
+  first, then the agents.
+
+Install or update, from this directory's parent (`server`, or `agent` with a
+join token on stdin the first time):
+
+```bash
+tar -C teleport -cf - . | ssh <host> 'mkdir -p ~/tp && tar -xf - -C ~/tp'
+ssh sprawl-worker-3 'sudo sh ~/tp/install.sh server; rm -rf ~/tp'
+ssh sprawl-worker-3 'sudo tctl tokens add --type=node --ttl=15m --format=json' \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["token"], end="")' \
+  | ssh <host> 'sudo sh ~/tp/install.sh agent; rm -rf ~/tp'
+```
+
+**Backup.** `teleport-backup.timer`, nightly at 04:50: the database (users,
+roles, certificate authorities), the host's identity and `teleport.yaml`,
+encrypted with age to the control-plane backup's key. 30 copies in
+`/srv/ssd1/backups/teleport`, and 30 on sprawl-worker-2 in
+`/srv/data/backups/teleport`, sent through Teleport on a 5-minute certificate.
+Session recordings aren't in it.
+
+**Restore.** On the new server run `install.sh server`, then
+`systemctl stop teleport`; decrypt an archive on the laptop
+(`age -d -i ~/.config/brick/cp-backup.age.key <archive> | tar -xz`; Oh My Zsh
+may alias `age`, so use `command age`) and put `backend/`, `proc/` and
+`host_uuid` in `/var/lib/teleport` (root, 700). Start it: the agents
+reconnect by themselves. Tested 2026-12-30 on the laptop: the certificate
+authority and the users matched the live server's.
+
+### When Teleport is down
+
+SSH never comes back by itself (the user, 2026-12-30): someone turns it on, for
+one host, for an hour.
+
+- `scripts/break-glass <node> [minutes]` for a k3s node, from anywhere with
+  the cluster's kubeconfig. `--check` proves the way in and changes nothing.
+- At a console: `sudo brick-ssh-open [minutes]`.
+
+`brick-ssh-open` never closes SSH on a host where `ssh.service` is still
+enabled, so before the cutover it changes nothing.
+
 ## Pironman nodes: the case LEDs and OLEDs
 
 brick2000, sprawl-worker-1 and sprawl-worker-2 sit in SunFounder Pironman cases, whose

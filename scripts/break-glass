@@ -1,0 +1,55 @@
+#!/bin/sh
+# Open SSH on a k3s node for a while when Teleport is down (README, "Teleport"):
+#   scripts/break-glass [--check] <node> [minutes]
+# Needs only kubectl (cluster admin): a short-lived privileged pod on that node
+# runs the host's brick-ssh-open. It uses node-exporter's image, already on
+# every node, so nothing is pulled; that image has no shell, so the pod borrows
+# the host's /usr. --check proves the way in, changing nothing.
+set -eu
+check=
+if [ "${1:-}" = --check ]; then check=1; shift; fi
+node=${1:-} minutes=${2:-60}
+case $node in '' | *[!a-z0-9.-]*) sed -n '2,6p' "$0" >&2; exit 2 ;; esac
+case $minutes in '' | *[!0-9]*) echo "break-glass: minutes must be a number" >&2; exit 2 ;; esac
+command="[\"/usr/sbin/chroot\", \"/host\", \"/usr/local/sbin/brick-ssh-open\", \"$minutes\"]"
+[ -z "$check" ] || command='["/usr/sbin/chroot", "/host", "/bin/sh", "-c", "test -x /usr/local/sbin/brick-ssh-open || { echo brick-ssh-open is not installed here; exit 1; }; for unit in ssh teleport; do echo $unit: $(systemctl is-active $unit), $(systemctl is-enabled $unit); done"]'
+
+arch=$(kubectl get node "$node" -o jsonpath='{.status.nodeInfo.architecture}')
+# Where the host's programs look for their loader; amd64 has a second place.
+loader= loader_mount=
+if [ "$arch" = amd64 ]; then
+    loader=', {name: lib64, hostPath: {path: /usr/lib64}}'
+    loader_mount=', {name: lib64, mountPath: /lib64, readOnly: true}'
+fi
+image=$(kubectl -n monitoring get daemonset kube-prometheus-stack-prometheus-node-exporter \
+    -o jsonpath='{.spec.template.spec.containers[0].image}')
+pod=break-glass-$node
+kubectl -n kube-system delete pod "$pod" --ignore-not-found --wait >/dev/null
+trap 'kubectl -n kube-system delete pod "$pod" --ignore-not-found --wait=false >/dev/null' EXIT
+kubectl apply -f - >/dev/null <<POD
+apiVersion: v1
+kind: Pod
+metadata: {name: $pod, namespace: kube-system}
+spec:
+  nodeName: $node
+  hostPID: true
+  hostNetwork: true
+  restartPolicy: Never
+  activeDeadlineSeconds: 120
+  tolerations: [{operator: Exists}]
+  containers:
+    - name: open
+      image: $image
+      imagePullPolicy: IfNotPresent
+      command: $command
+      securityContext: {privileged: true, runAsUser: 0, runAsNonRoot: false}
+      volumeMounts: [{name: host, mountPath: /host}, {name: usr, mountPath: /usr, readOnly: true}, {name: lib, mountPath: /lib, readOnly: true}$loader_mount]
+  volumes: [{name: host, hostPath: {path: /}}, {name: usr, hostPath: {path: /usr}}, {name: lib, hostPath: {path: /usr/lib}}$loader]
+POD
+for _ in $(seq 1 60); do
+    phase=$(kubectl -n kube-system get pod "$pod" -o jsonpath='{.status.phase}')
+    case $phase in Succeeded | Failed) break ;; esac
+    sleep 1
+done
+kubectl -n kube-system logs "$pod"
+[ "$phase" = Succeeded ] || { kubectl -n kube-system get pod "$pod" -o jsonpath='{.status.containerStatuses[0].state.terminated.message}{"\n"}' >&2; echo "break-glass: the pod on $node ended as ${phase:-unknown}" >&2; exit 1; }

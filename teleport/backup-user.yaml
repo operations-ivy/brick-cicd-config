@@ -1,0 +1,14 @@
+# The nightly backup's own identity: one login on the one host that keeps the
+# copies. No password; the server mints a 5-minute certificate each night.
+kind: role
+version: v7
+metadata: {name: teleport-backup}
+spec:
+  allow:
+    logins: [teleport-backup]
+    node_labels: {hostname: sprawl-worker-2}
+---
+kind: user
+version: v2
+metadata: {name: teleport-backup}
+spec: {roles: [teleport-backup]}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up Teleport's state (encrypted; here and on sprawl-worker-2)
+After=teleport.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/teleport-backup/teleport_backup.py --remote-host sprawl-worker-2
+UMask=0077
+Nice=10
