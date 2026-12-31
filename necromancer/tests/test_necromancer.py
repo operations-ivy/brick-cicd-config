@@ -91,6 +91,11 @@ class Report(unittest.TestCase):
                     self.assertTrue(0 <= row["fill"] <= 100)
         self.assertLess(len(json.dumps(report)), 30000)  # the firmware drops longer lines
 
+    def test_fill_is_clamped_and_optional(self) -> None:
+        self.assertEqual(necromancer.Row("x", fill=250).for_screen()["fill"], 100)
+        self.assertEqual(necromancer.Row("x", fill=-5).for_screen()["fill"], 0)
+        self.assertNotIn("fill", necromancer.Row("x").for_screen())
+
     def test_the_stick_has_every_icon(self) -> None:
         drawn = set(re.findall(r'^    \{"(\w+)"', (Path(__file__).parent.parent / "firmware/src/icons.h").read_text(), re.MULTILINE))
         rows = [row for page in necromancer.make_report("host-1", "00")["pages"] for row in page["rows"]]

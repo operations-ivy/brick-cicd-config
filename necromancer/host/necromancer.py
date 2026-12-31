@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import termios
 import tty
 from collections import deque
 from collections.abc import Iterator, Sequence
@@ -392,7 +393,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     try:
         port = Port(path)
-    except OSError as error:
+    except (OSError, termios.error) as error:
         print(f"can't open the stick at {path}: {error}", file=sys.stderr)
         return 1
     if args.public_key:
