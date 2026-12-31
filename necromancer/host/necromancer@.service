@@ -4,6 +4,6 @@ BindsTo=dev-%i.device
 After=dev-%i.device
 
 [Service]
-ExecStart=/usr/bin/python3 /usr/local/lib/brick-rescue/brick_rescue.py /dev/%I
+ExecStart=/usr/bin/python3 /usr/local/lib/necromancer/necromancer.py /dev/%I
 Restart=on-failure
 RestartSec=5

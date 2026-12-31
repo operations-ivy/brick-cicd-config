@@ -1284,27 +1284,32 @@ one host, for an hour.
 `brick-ssh-open` never closes SSH on a host where `ssh.service` is still
 enabled, so before the cutover it changes nothing.
 
-## The rescue stick
+## Necromancer, the rescue stick
 
-`rescue-stick/`: a Waveshare ESP32-S3-LCD-1.47 (a USB stick with a 1.47"
+`necromancer/`: a Waveshare ESP32-S3-LCD-1.47 (a USB stick with a 1.47"
 screen, one usable button, an SD card slot, no touch). Plugged into a host it
-shows that host's health, services, network and last errors, with no network
-or login needed. Linux has to be running on the host.
+shows that host's health, services, network and last errors in portrait, with
+no network or login needed. Icons (`firmware/src/icons.h`) stand in for words. Linux has to be running on the host.
 
 - **Reading it:** tap BOOT for the next page; the light is green, yellow or
-  red. The full report is saved on the card (`/brick-rescue/`) once per
+  red. The full report is saved on the card (`/necromancer/`) once per
   plug-in, and served read-only on the LAN at the address on the screen
   (plain HTTP, no login; lines that look like passwords or tokens are masked).
+- **On a phone:** hold BOOT, choose "Phone Wi-Fi" and scan the QR code. The
+  stick starts its own WPA2 network, `necromancer`, whose page adds processes,
+  drives, routes and the kernel's and Teleport's logs. It works without the
+  house Wi-Fi, needs no PIN and can't run anything. Those extras are never on
+  the LAN page. Hold BOOT on the QR screen, or unplug, to turn it off.
 - **Rescuing:** hold BOOT for the menu (open SSH for an hour, restart
   Teleport, restart networking, reboot), tap to move, hold to choose, then the
   PIN: tap to count up, hold for the next digit. The first use sets the PIN.
   Five wrong PINs erase the stick's key.
 - **Trust:** the stick makes its own P-256 key; hosts hold the public half in
-  `/etc/brick-rescue/sticks/`. A command is a signature over the host's name,
+  `/etc/necromancer/sticks/`. A command is a signature over the host's name,
   a nonce used once, and the command. Neither Wi-Fi nor the host can start one.
-- **If it's lost:** `rm /etc/brick-rescue/sticks/<name>.pem` on every host.
+- **If it's lost:** `rm /etc/necromancer/sticks/<name>.pem` on every host.
   Its flash isn't encrypted: someone who takes it apart could read the Wi-Fi
-  password and its key.
+  passwords and its key.
 
 Enrol it on a host (`teleport/install.sh` first, for `brick-ssh-open`; the
 serial is the address at the end of its `/dev/serial/by-id` name), with
@@ -1312,12 +1317,12 @@ the stick in the laptop:
 
 ```bash
 stick=$(ls /dev/serial/by-id/*Espressif_USB_JTAG*)
-rescue-stick/host/brick_rescue.py --public-key "$stick" >stick-1.pem
-tar -C rescue-stick/host -cf - . | ssh <host> 'mkdir -p ~/rs && tar -xf - -C ~/rs'
+necromancer/host/necromancer.py --public-key "$stick" >stick-1.pem
+tar -C necromancer/host -cf - . | ssh <host> 'mkdir -p ~/rs && tar -xf - -C ~/rs'
 ssh <host> 'sudo sh ~/rs/install.sh stick-1 <its serial>; rm -rf ~/rs' <stick-1.pem
 ```
 
-Build and flash: `cd rescue-stick/firmware && pio run -t upload`. Wi-Fi comes
+Build and flash: `cd necromancer/firmware && pio run -t upload`. Wi-Fi comes
 from home-assistant's `esphome/secrets.yaml`. An update keeps the key and PIN;
 erasing the flash doesn't, so enrol it again. The `debug` build adds
 screenshots and pretend presses over USB: never leave it on the stick.

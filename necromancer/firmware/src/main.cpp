@@ -1,14 +1,16 @@
-// The rescue stick (README, "The rescue stick"): plugged into a host, it shows
+// The rescue stick (README, "Necromancer, the rescue stick"): plugged into a host, it shows
 // what that host says about itself, keeps the report on its SD card, serves it
 // read-only over Wi-Fi, and after a PIN signs one of a few rescue commands.
 //
 // One JSON object per line, both ways. The host sends reports, each with a
 // fresh nonce; the stick answers a rescue with an ECDSA signature over
-// "brick-rescue|<host>|<nonce>|<command>". The private key is made here and
+// "necromancer|<host>|<nonce>|<command>". The private key is made here and
 // never leaves; the host knows only the public half. Nothing arriving over
-// Wi-Fi or USB can start a command: only the button can.
+// Wi-Fi or USB can start a command: only the button can. Its own Wi-Fi network,
+// for a phone, is off until the menu turns it on.
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <DNSServer.h>
 #include <Preferences.h>
 #include <SD_MMC.h>
 #include <WebServer.h>
@@ -20,6 +22,7 @@
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
 
+#include "icons.h"
 #include "terminus.h"
 #include "wifi_settings.h"
 
@@ -31,6 +34,8 @@ constexpr uint32_t blue = 0x3e9fe1, violet = 0x9b60e4, ok = 0x6fb3a0, warn = 0xc
 constexpr int kButton = 0, kLight = 38;
 constexpr uint32_t kHoldMs = 900, kStaleMs = 90000;
 constexpr int kPinDigits = 4, kPinTries = 5;
+constexpr int kWidth = 172, kHeight = 320, kMargin = 6, kLine = 17;  // portrait, the USB plug at one end
+constexpr int kFooter = kHeight - 2 * kLine - 3;
 
 class Screen : public lgfx::LGFX_Device {
     lgfx::Panel_ST7789 panel;
@@ -51,8 +56,8 @@ class Screen : public lgfx::LGFX_Device {
         auto glass = panel.config();
         glass.pin_cs = 42;
         glass.pin_rst = 39;
-        glass.panel_width = 172;
-        glass.panel_height = 320;
+        glass.panel_width = kWidth;
+        glass.panel_height = kHeight;
         glass.offset_x = 34;
         glass.invert = true;
         glass.readable = false;
@@ -77,19 +82,23 @@ constexpr Rescue kRescues[] = {
 };
 constexpr int kRescueCount = sizeof(kRescues) / sizeof(kRescues[0]);
 
-enum class View { report, menu, pin, message };
+constexpr int kPhoneItem = kRescueCount, kBackItem = kRescueCount + 1;
+constexpr char kPhoneNetwork[] = "necromancer";
+
+enum class View { report, menu, pin, message, phone };
 
 Screen screen;
 LGFX_Sprite canvas(&screen);
 Preferences store;
 WebServer web(80);
+DNSServer names;
 mbedtls_pk_context key;
 JsonDocument report;
 String line, nonce, host, message;
 View view = View::report;
 int page = 0, choice = 0, pinAt = 0;
 char pinTyped[kPinDigits + 1], pinFirst[kPinDigits + 1];
-bool choosingPin = false, confirmingPin = false, haveCard = false, dirty = true;
+bool choosingPin = false, confirmingPin = false, haveCard = false, phoneOn = false, dirty = true;
 uint32_t reportAt = 0, messageUntil = 0;
 
 int randomBytes(void*, unsigned char* out, size_t size) {
@@ -141,7 +150,7 @@ void sendRescue() {
     if (nonce.isEmpty()) return say("No host is listening.");
     uint8_t digest[32], signature[MBEDTLS_PK_SIGNATURE_MAX_SIZE];
     size_t size = 0;
-    sha256("brick-rescue|" + host + "|" + nonce + "|" + command, digest);
+    sha256("necromancer|" + host + "|" + nonce + "|" + command, digest);
     if (mbedtls_pk_sign(&key, MBEDTLS_MD_SHA256, digest, sizeof digest, signature, sizeof signature, &size, randomBytes, nullptr))
         return say("Couldn't sign the command.");
     JsonDocument out;
@@ -153,6 +162,34 @@ void sendRescue() {
     Serial.println();
     nonce = "";  // one use
     say("Sent to " + host + ". Waiting...", 60000);
+}
+
+String phonePassword() {  // this stick's own, made once
+    String password = store.getString("phone");
+    if (password.length()) return password;
+    const char letters[] = "abcdefghjkmnpqrstuvwxyz23456789";
+    for (int at = 0; at < 12; at++) password += letters[esp_random() % (sizeof letters - 1)];
+    store.putString("phone", password);
+    return password;
+}
+
+void phoneWifi(bool on) {
+    if (on == phoneOn) return;
+    if (on) {
+        // One radio: looking for a missing house network would keep dropping the phone.
+        WiFi.setAutoReconnect(false);
+        if (!WiFi.isConnected()) WiFi.disconnect();
+        WiFi.mode(WiFi.isConnected() ? WIFI_AP_STA : WIFI_AP);
+        if (!WiFi.softAP(kPhoneNetwork, phonePassword(), 1, 0, 2)) return say("Couldn't start the phone Wi-Fi.");
+        names.start(53, "*", WiFi.softAPIP());  // every name leads here, so the page opens by itself
+    } else {
+        names.stop();
+        WiFi.softAPdisconnect(true);
+        WiFi.mode(WIFI_STA);
+        WiFi.setAutoReconnect(true);
+        if (!WiFi.isConnected()) WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    }
+    phoneOn = on;
 }
 
 void askPin(bool choose) {
@@ -203,9 +240,14 @@ void pressed(bool held) {
             else page++;
             break;
         case View::menu:
-            if (!held) choice = (choice + 1) % (kRescueCount + 1);  // the last one is "Back"
-            else if (choice == kRescueCount) view = View::report;
+            if (!held) choice = (choice + 1) % (kBackItem + 1);
+            else if (choice == kBackItem) view = View::report;
+            else if (choice == kPhoneItem) view = View::phone, phoneWifi(true);
             else askPin(!store.isKey("pin"));
+            break;
+        case View::phone:
+            view = View::report;
+            if (held) phoneWifi(false);
             break;
         case View::pin:
             if (!held) pinTyped[pinAt] = pinTyped[pinAt] == '9' ? '0' : pinTyped[pinAt] + 1;
@@ -221,25 +263,66 @@ uint32_t levelColour(const char* level) {
 }
 
 void bar(const String& left, const String& right, uint32_t ink) {
-    canvas.fillRect(0, 0, 320, 28, colour::raised);
+    canvas.fillRect(0, 0, kWidth, 28, colour::raised);
     canvas.setFont(&Terminus24);
     canvas.setTextColor(ink);
-    canvas.drawString(left, 6, 2);
+    canvas.drawString(left, kMargin, 2);
     canvas.setFont(&Terminus16);
     canvas.setTextColor(colour::dim);
-    canvas.drawRightString(right, 314, 6);
+    canvas.drawRightString(right, kWidth - kMargin, 6);
+}
+
+bool drawIcon(const char* name, int left, int top, uint32_t ink) {
+    for (const Icon& icon : kIcons) {
+        if (strcmp(icon.name, name)) continue;
+        for (int down = 0; down < kIconSize; down++)
+            for (int across = 0; across < kIconSize; across++)
+                if (icon.rows[down][across] == '#') canvas.drawPixel(left + across, top + down, ink);
+        return true;
+    }
+    return false;
+}
+
+// Draws text from `top`, broken at spaces where it can be, and stops at the
+// footer; returns the next free line.
+int wrapped(const String& text, int top, int left = kMargin, int right = kWidth - kMargin) {
+    int length = text.length(), columns = (right - left) / 8;  // Terminus16 is 8 wide
+    for (int from = 0; from < length && top + kLine <= kFooter; top += kLine) {
+        int to = min(from + columns, length);
+        if (to < length) {
+            int space = text.lastIndexOf(' ', to);
+            if (space > from) to = space;
+        }
+        canvas.drawString(text.substring(from, to), left, top);
+        from = to;
+        while (from < length && text[from] == ' ') from++;
+    }
+    return top;
+}
+
+void footer(const String& upper, const String& lower) {
+    canvas.setTextColor(colour::dim);
+    canvas.drawString(upper, kMargin, kFooter);
+    canvas.drawString(lower, kMargin, kFooter + kLine);
+}
+
+void placeFooter(const String& upper) {
+    bool online = WiFi.isConnected();
+    footer(upper, "");
+    drawIcon("wifi", kMargin, kFooter + kLine + 1, colour::dim);
+    if (online) canvas.drawString(WiFi.localIP().toString(), kMargin + 18, kFooter + kLine);
+    else drawIcon("no", kMargin + 18, kFooter + kLine + 1, colour::dim);
 }
 
 void drawReport() {
     JsonArray pages = report["pages"];
     if (pages.isNull() || !pages.size()) {
-        bar("brick-rescue", "", colour::blue);
+        bar("necromancer", "", colour::blue);
         canvas.setTextColor(colour::text);
-        canvas.drawString("Plug me into a host.", 6, 44);
+        int top = wrapped("Plug me into a host.", 40);
         canvas.setTextColor(colour::dim);
-        canvas.drawString("Waiting for its report...", 6, 66);
-        canvas.drawString(WiFi.isConnected() ? "http://" + WiFi.localIP().toString() : String("No Wi-Fi"), 6, 128);
-        canvas.drawString(haveCard ? "SD card ready" : "No SD card", 6, 148);
+        wrapped("Waiting for its report...", top + 6);
+        placeFooter(haveCard ? "SD card ready" : "no SD card");
         return;
     }
     page %= pages.size();
@@ -248,39 +331,57 @@ void drawReport() {
     bar(shown["title"] | "", String(page + 1) + "/" + pages.size(), stale ? colour::dim : levelColour(shown["level"] | "ok"));
     int top = 33;
     for (JsonObject row : shown["rows"].as<JsonArray>()) {
-        canvas.setTextColor(!strcmp(row["level"] | "", "ok") ? colour::text : levelColour(row["level"] | "ok"));
-        canvas.drawString(row["text"] | "", 6, top);
-        top += 17;
+        uint32_t ink = !strcmp(row["level"] | "", "ok") ? colour::text : levelColour(row["level"] | "ok");
+        canvas.setTextColor(ink);
+        if (top + kLine > kFooter) break;
+        bool icon = drawIcon(row["icon"] | "", kMargin, top + 1, ink);
+        bool mark = drawIcon(row["mark"] | "", kWidth - kMargin - kIconSize, top + 1, ink);
+        top = wrapped(row["text"] | "", top, icon ? kMargin + 18 : kMargin, mark ? kWidth - kMargin - 16 : kWidth - kMargin) + 2;
     }
-    canvas.setTextColor(colour::dim);
-    canvas.drawString(stale ? "host went quiet" : host, 6, 154);
-    canvas.drawRightString(WiFi.isConnected() ? WiFi.localIP().toString() : String("no Wi-Fi"), 314, 154);
+    placeFooter(stale ? "host went quiet" : host);
 }
 
 void drawMenu() {
-    bar("Rescue", host, colour::violet);
-    for (int item = 0; item <= kRescueCount; item++) {
-        int top = 33 + item * 21;
-        if (item == choice) canvas.fillRect(0, top - 2, 320, 20, colour::blue);
-        canvas.setTextColor(item == choice ? colour::back : colour::text);
-        canvas.drawString(item == kRescueCount ? "Back" : kRescues[item].label, 10, top);
-    }
+    bar("Rescue", "", colour::violet);
     canvas.setTextColor(colour::dim);
-    canvas.drawString("tap: next   hold: choose", 6, 154);
+    canvas.drawString(host, kMargin, 33);
+    for (int item = 0; item <= kBackItem; item++) {
+        int top = 62 + item * 30;
+        if (item == choice) canvas.fillRect(0, top - 5, kWidth, 28, colour::blue);
+        canvas.setTextColor(item == choice ? colour::back : colour::text);
+        canvas.drawString(item == kBackItem ? "Back" : item == kPhoneItem ? "Phone Wi-Fi" : kRescues[item].label, kMargin, top);
+    }
+    footer("tap:  next", "hold: choose");
 }
 
 void drawPin() {
-    bar(choosingPin ? (confirmingPin ? "Repeat the PIN" : "Choose a PIN") : "PIN", choosingPin ? "" : kRescues[choice].label, colour::violet);
+    bar(choosingPin ? (confirmingPin ? "Repeat PIN" : "Choose a PIN") : "PIN", "", colour::violet);
+    if (!choosingPin) {
+        canvas.drawString(kRescues[choice].label, kMargin, 40);
+        canvas.drawString(host, kMargin, 40 + kLine);
+    }
     canvas.setFont(&Terminus24);
     for (int digit = 0; digit < kPinDigits; digit++) {
-        int left = 76 + digit * 44;
-        canvas.drawRect(left, 62, 34, 42, digit == pinAt ? colour::blue : colour::dim);
+        int left = 9 + digit * 40;
+        canvas.drawRect(left, 120, 34, 42, digit == pinAt ? colour::blue : colour::dim);
         canvas.setTextColor(colour::text);
-        canvas.drawCenterString(digit < pinAt ? "*" : digit == pinAt ? String(pinTyped[digit]) : String(""), left + 17, 71);
+        canvas.drawCenterString(digit < pinAt ? "*" : digit == pinAt ? String(pinTyped[digit]) : String(""), left + 17, 129);
     }
     canvas.setFont(&Terminus16);
+    footer("tap:  count up", "hold: next digit");
+}
+
+void drawPhone() {
+    bar("Phone Wi-Fi", "", colour::blue);
+    String password = phonePassword();
+    canvas.fillRect(6, 34, 160, 160, 0xFFFFFF);
+    canvas.qrcode("WIFI:T:WPA;S:" + String(kPhoneNetwork) + ";P:" + password + ";;", 14, 42, 144, 3);
+    canvas.setTextColor(colour::text);
+    canvas.drawString(kPhoneNetwork, kMargin, 202);
+    canvas.drawString(password, kMargin, 202 + kLine);
     canvas.setTextColor(colour::dim);
-    canvas.drawString("tap: count up   hold: next digit", 6, 154);
+    canvas.drawString("then " + WiFi.softAPIP().toString(), kMargin, 202 + 2 * kLine + 6);
+    footer("tap:  back", "hold: turn off");
 }
 
 void draw() {
@@ -289,18 +390,11 @@ void draw() {
     if (view == View::report) drawReport();
     else if (view == View::menu) drawMenu();
     else if (view == View::pin) drawPin();
+    else if (view == View::phone) drawPhone();
     else {
-        bar("brick-rescue", "", colour::blue);
+        bar("necromancer", "", colour::blue);
         canvas.setTextColor(colour::text);
-        for (int from = 0, top = 48; from < static_cast<int>(message.length()); top += 20) {  // wrap on spaces
-            int to = min<int>(from + 38, message.length());
-            if (to < static_cast<int>(message.length())) {
-                int space = message.lastIndexOf(' ', to);
-                if (space > from) to = space;
-            }
-            canvas.drawString(message.substring(from, to), 6, top);
-            from = to + 1;
-        }
+        wrapped(message, 40);
     }
     canvas.pushSprite(0, 0);
     uint32_t ink = nonce.isEmpty() && report.isNull() ? colour::blue : levelColour(report["level"] | "ok");
@@ -310,8 +404,8 @@ void draw() {
 void saveReport() {
     static String saved;  // once per plug-in and host
     if (!haveCard || saved == host) return;
-    SD_MMC.mkdir("/brick-rescue");
-    File file = SD_MMC.open("/brick-rescue/" + host + "-" + (report["stamp"] | "undated") + ".txt", FILE_WRITE);
+    SD_MMC.mkdir("/necromancer");
+    File file = SD_MMC.open("/necromancer/" + host + "-" + (report["stamp"] | "undated") + ".txt", FILE_WRITE);
     if (!file) return;
     file.print(report["text"] | "");
     file.close();
@@ -337,6 +431,8 @@ void sendHello() {
     Serial.println();
 }
 
+String webPage(bool detail);
+
 void received(const String& text) {
     JsonDocument in;
     if (deserializeJson(in, text)) return;
@@ -354,6 +450,7 @@ void received(const String& text) {
     }
 #ifdef STICK_DEBUG
     else if (type == "press") pressed(in["held"] | false);
+    else if (type == "phone-page") Serial.println("PAGE " + hex(reinterpret_cast<const uint8_t*>(webPage(true).c_str()), webPage(true).length()));
     else if (type == "files") {
         File folder = SD_MMC.open(in["path"] | "/");
         for (File file = folder.openNextFile(); file; file = folder.openNextFile()) Serial.printf("FILE %s %u\n", file.path(), (unsigned)file.size());
@@ -361,7 +458,7 @@ void received(const String& text) {
     } else if (type == "screenshot") {
         draw();
         auto pixels = static_cast<const uint8_t*>(canvas.getBuffer());
-        for (int row = 0; row < 172; row++) Serial.println("SHOT " + hex(pixels + row * 640, 640)), Serial.flush();
+        for (int row = 0; row < kHeight; row++) Serial.println("SHOT " + hex(pixels + row * kWidth * 2, kWidth * 2)), Serial.flush();
     }
 #endif
 }
@@ -372,16 +469,38 @@ String escaped(String text) {
     return text;
 }
 
+// By the caller's address, not ours: a neighbour on the house network could send
+// to 192.168.4.1, but the answers to a 192.168.4.x address only go to the phone.
+bool fromPhone() {
+    IPAddress caller = web.client().remoteIP(), own = WiFi.softAPIP();
+    return phoneOn && caller[0] == own[0] && caller[1] == own[1] && caller[2] == own[2];
+}
+
+// The whole report. `detail` (processes, drives, logs) is for a phone on the stick's own network.
+String webPage(bool detail) {
+    String body = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>";
+    if (!detail) body += "<meta http-equiv=refresh content=15>";  // would close the opened sections
+    body += "<title>necromancer</title><style>body{background:#111318;color:#93b3d7;font:16px/1.4 'Terminus (TTF)',monospace;margin:16px;max-width:60em}"
+            "h1{color:#3e9fe1;font-size:24px;margin:0}a{color:#3e9fe1}pre{white-space:pre-wrap;overflow-wrap:anywhere}"
+            "summary{background:#1a202b;padding:12px;margin-top:8px}.wide{white-space:pre;overflow-x:auto;font-size:13px}</style><h1>" +
+            escaped(host.isEmpty() ? "necromancer" : host) + "</h1>";
+    if (report.isNull()) return body + "<p>No report yet: plug the stick into a host.</p>";
+    if (detail) body += "<p>" + String((millis() - reportAt) / 1000) + " seconds old. <a href=/>Refresh</a></p>";
+    body += "<pre>" + escaped(report["text"] | "") + "</pre>";
+    if (detail)
+        for (JsonObject section : report["detail"].as<JsonArray>())
+            body += "<details><summary>" + escaped(section["title"] | "") + "</summary><pre class=wide>" + escaped(section["text"] | "") + "</pre></details>";
+    return body;
+}
+
 void startWeb() {
-    web.on("/", HTTP_GET, [] {
-        String body = report.isNull() ? "No report yet: plug the stick into a host." : report["text"] | "";
-        web.send(200, "text/html; charset=utf-8",
-                 "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><meta http-equiv=refresh content=15>"
-                 "<title>brick-rescue</title><style>body{background:#111318;color:#93b3d7;font:16px/1.4 'Terminus (TTF)',monospace;margin:24px}"
-                 "h1{color:#3e9fe1;font-size:24px}pre{white-space:pre-wrap}</style><h1>" +
-                     escaped(host.isEmpty() ? "brick-rescue" : host) + "</h1><pre>" + escaped(body) + "</pre>");
-    });
+    web.on("/", HTTP_GET, [] { web.send(200, "text/html; charset=utf-8", webPage(fromPhone())); });
     web.on("/report.txt", HTTP_GET, [] { web.send(200, "text/plain; charset=utf-8", report["text"] | ""); });
+    web.onNotFound([] {
+        if (!fromPhone() || web.method() != HTTP_GET) return web.send(404, "text/plain", "Not found");
+        web.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/");  // how a phone notices a sign-in page
+        web.send(302, "text/plain", "");
+    });
     web.begin();
 }
 
@@ -391,15 +510,15 @@ void setup() {
     Serial.begin(115200);
     pinMode(kButton, INPUT_PULLUP);
     screen.init();
-    screen.setRotation(1);
+    screen.setRotation(2);  // upright portrait; 0 is the same upside down
     screen.setBrightness(160);
     canvas.setColorDepth(16);
     canvas.setPsram(true);
-    canvas.createSprite(320, 172);
+    canvas.createSprite(kWidth, kHeight);
     store.begin("rescue");
     SD_MMC.setPins(14, 15, 16, 18, 17, 21);
     haveCard = SD_MMC.begin("/sdcard", false, false);
-    WiFi.setHostname("brick-rescue");
+    WiFi.setHostname("necromancer");
     WiFi.mode(WIFI_STA);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
     loadKey();
@@ -424,6 +543,7 @@ void loop() {
     if (view == View::message && static_cast<int32_t>(millis() - messageUntil) > 0) view = View::report, dirty = true;
     static uint32_t drawnAt = 0;
     if (dirty || millis() - drawnAt > 2000) draw(), dirty = false, drawnAt = millis();
+    if (phoneOn) names.processNextRequest();
     web.handleClient();
     delay(2);
 }

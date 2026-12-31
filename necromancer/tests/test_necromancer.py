@@ -1,5 +1,7 @@
-"""brick_rescue.py: who may run what, with real keys, and what the report says."""
+"""necromancer.py: who may run what, with real keys, and what the report says."""
 
+import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -8,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "host"))
-import brick_rescue as rescue  # noqa: E402
+import necromancer  # noqa: E402
 
 
 class Commands(unittest.TestCase):
@@ -20,7 +22,7 @@ class Commands(unittest.TestCase):
         self.sticks.mkdir()
         self.enrolled, self.stranger = self.new_key("enrolled"), self.new_key("stranger")
         subprocess.run(["openssl", "pkey", "-in", self.enrolled, "-pubout", "-out", self.sticks / "stick-1.pem"], check=True)
-        self.guard = rescue.Guard("host-1", self.sticks)
+        self.guard = necromancer.Guard("host-1", self.sticks)
 
     def new_key(self, name: str) -> Path:
         path = self.tmp / f"{name}.key"
@@ -30,7 +32,7 @@ class Commands(unittest.TestCase):
 
     def request(self, nonce: str, command: str = "open-ssh", host: str = "host-1", key: Path | None = None) -> dict[str, object]:
         signature = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key or self.enrolled],
-                                   input=f"brick-rescue|{host}|{nonce}|{command}".encode(), check=True, capture_output=True).stdout
+                                   input=f"necromancer|{host}|{nonce}|{command}".encode(), check=True, capture_output=True).stdout
         return {"type": "command", "command": command, "nonce": nonce, "signature": signature.hex()}
 
     def allowed(self, request: dict[str, object]) -> bool:
@@ -38,7 +40,7 @@ class Commands(unittest.TestCase):
 
     def test_an_enrolled_stick_may(self) -> None:
         argv, stick = self.guard.allow(self.request(self.guard.fresh_nonce()))
-        self.assertEqual((argv, stick), (rescue.COMMANDS["open-ssh"], "stick-1"))
+        self.assertEqual((argv, stick), (necromancer.COMMANDS["open-ssh"], "stick-1"))
 
     def test_a_request_works_once(self) -> None:
         request = self.request(self.guard.fresh_nonce())
@@ -68,34 +70,46 @@ class Commands(unittest.TestCase):
 
 class Report(unittest.TestCase):
     def test_remount_ro_is_not_read_only(self) -> None:
-        self.assertFalse(rescue.root_is_read_only("/dev/sda2 / ext4 rw,relatime,errors=remount-ro 0 0\n/dev/loop0 /snap squashfs ro 0 0\n"))
-        self.assertTrue(rescue.root_is_read_only("/dev/sda2 / ext4 ro,relatime 0 0\n"))
+        self.assertFalse(necromancer.root_is_read_only("/dev/sda2 / ext4 rw,relatime,errors=remount-ro 0 0\n/dev/loop0 /snap squashfs ro 0 0\n"))
+        self.assertTrue(necromancer.root_is_read_only("/dev/sda2 / ext4 ro,relatime 0 0\n"))
 
     def test_secrets_are_masked(self) -> None:
         for line in ("login password=hunter2 failed", 'api_key: "hunter2 x"', "Authorization: Bearer hunter2"):
             with self.subTest(line):
-                self.assertNotIn("hunter2", rescue.SECRETISH.sub(r"\1<hidden>", line))
+                self.assertNotIn("hunter2", necromancer.SECRETISH.sub(r"\1<hidden>", line))
 
     def test_it_fits_the_stick(self) -> None:
-        report = rescue.make_report("host-1", "00")
+        report = necromancer.make_report("host-1", "00")
         for page in report["pages"]:
-            self.assertLessEqual(len(page["rows"]), rescue.ROWS)
+            self.assertLessEqual(len(page["rows"]), necromancer.ROWS)
             for row in page["rows"]:
-                self.assertLessEqual(len(row["text"]), rescue.COLUMNS)
+                self.assertLessEqual(len(row["text"]), necromancer.COLUMNS)
                 self.assertTrue(row["text"].isascii())
+        self.assertLess(len(json.dumps(report)), 30000)  # the firmware drops longer lines
+
+    def test_the_stick_has_every_icon(self) -> None:
+        drawn = set(re.findall(r'^    \{"(\w+)"', (Path(__file__).parent.parent / "firmware/src/icons.h").read_text(), re.MULTILINE))
+        rows = [row for page in necromancer.make_report("host-1", "00")["pages"] for row in page["rows"]]
+        used = {name for row in rows for name in (row["icon"], row["mark"]) if name}
+        self.assertLessEqual(used | {"wifi", "cable", "power", "yes", "no"}, drawn)
+
+    def test_the_full_text_keeps_the_words(self) -> None:
+        report = necromancer.make_report("host-1", "00")
+        self.assertIn("memory ", report["text"])
+        self.assertNotIn("memory", " ".join(row["text"] for row in report["pages"][0]["rows"]))
 
     def test_a_broken_check_leaves_the_rest(self) -> None:
-        def broken() -> rescue.Page:
+        def broken() -> necromancer.Page:
             raise OSError("disk gone")
         broken.__name__ = "health"
-        with mock.patch.object(rescue, "health", broken):
-            report = rescue.make_report("host-1", "00")
+        with mock.patch.object(necromancer, "health", broken):
+            report = necromancer.make_report("host-1", "00")
         self.assertEqual(report["level"], "bad")
         self.assertEqual([page["title"] for page in report["pages"]], ["Health", "Services", "Network", "Last errors"])
 
     def test_not_being_able_to_look_is_not_all_clear(self) -> None:
-        with mock.patch.object(rescue, "output", return_value=None):
-            report = rescue.make_report("host-1", "00")
+        with mock.patch.object(necromancer, "output", return_value=None):
+            report = necromancer.make_report("host-1", "00")
         self.assertNotIn("none since boot", report["text"])
         self.assertNotIn("no failed units", report["text"])
         self.assertEqual(report["level"], "bad")

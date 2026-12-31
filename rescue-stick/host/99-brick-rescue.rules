@@ -1,3 +1,0 @@
-# The rescue stick, an ESP32-S3's own USB serial port. Any such board starts the
-# report; only an enrolled one's signature can do more. @SERIAL@: the stick's.
-SUBSYSTEM=="tty", KERNEL=="ttyACM*", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", ATTRS{serial}=="@SERIAL@", ENV{ID_MM_DEVICE_IGNORE}="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="brick-rescue@%k.service"

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The host's half of the rescue stick (README, "The rescue stick").
+"""The host's half of the rescue stick (README, "Necromancer, the rescue stick").
 
-udev starts it when the stick is plugged in (brick-rescue@<port>.service). It
+udev starts it when the stick is plugged in (necromancer@<port>.service). It
 sends the stick a report on this host every 20 seconds, and runs a rescue
 command only when it carries a signature by a stick enrolled in
-/etc/brick-rescue/sticks/, over this host's name and a nonce that was sent in
+/etc/necromancer/sticks/, over this host's name and a nonce that was sent in
 the last report or two and is used once. Standard library and Debian's own
 tools only: it has to work when little else does.
 """
@@ -26,14 +26,14 @@ import time
 import tty
 from collections import deque
 from collections.abc import Iterator, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
 PROXY = ("teleport.brick.nozdormu.cloud", 3080)
 REPORT_SECONDS = 20
-COLUMNS, ROWS = 38, 7  # what fits on the stick's screen
-TEXT_LIMIT = 9000
+COLUMNS, ROWS = 38, 7  # what fits on the stick's screen, each row on two lines
+TEXT_LIMIT, SECTION_LIMIT = 9000, 1800  # the stick takes 30000 characters in all
 COMMANDS: dict[str, Sequence[str]] = {
     "open-ssh": ["/usr/local/sbin/brick-ssh-open", "60"],
     "restart-teleport": ["systemctl", "restart", "teleport.service"],
@@ -48,6 +48,14 @@ RANK = {"ok": 0, "warn": 1, "bad": 2}
 class Row:
     text: str
     level: str = "ok"
+    # For the stick's narrow screen: an icon (firmware/src/icons.h) in place of
+    # a word, the text without it, and a tick or cross ("yes", "no") at the end.
+    icon: str = ""
+    short: str = ""
+    mark: str = ""
+
+    def for_screen(self) -> dict[str, str]:
+        return {"text": fitted(self.short or self.text), "level": self.level, "icon": self.icon, "mark": self.mark}
 
 
 @dataclass
@@ -82,30 +90,32 @@ def root_is_read_only(mounts: str) -> bool:
 def health() -> Page:
     page = Page("Health")
     up = float(Path("/proc/uptime").read_text().split()[0])
-    page.rows.append(Row(f"up {int(up // 86400)}d {int(up % 86400 // 3600)}h {int(up % 3600 // 60)}m", "warn" if up < 600 else "ok"))
+    lasted = f"{int(up // 86400)}d {int(up % 86400 // 3600)}h {int(up % 3600 // 60)}m"
+    page.rows.append(Row(f"up {lasted}", "warn" if up < 600 else "ok", "clock", lasted))
     load, cores = os.getloadavg()[0], os.cpu_count() or 1
-    page.rows.append(Row(f"load {load:.1f} on {cores} cores", grade(load / cores, 1.5, 4)))
+    page.rows.append(Row(f"load {load:.1f} on {cores} cores", grade(load / cores, 1.5, 4), "chip", f"{load:.1f} on {cores} cores"))
     memory = {name: int(rest.split()[0]) for name, rest in
               (line.split(":") for line in Path("/proc/meminfo").read_text().splitlines())}
     used = 100 * (1 - memory["MemAvailable"] / memory["MemTotal"])
-    page.rows.append(Row(f"memory {used:.0f}% used", grade(used, 88, 96)))
+    page.rows.append(Row(f"memory {used:.0f}% used", grade(used, 88, 96), "memory", f"{used:.0f}% used"))
     disk = shutil.disk_usage("/")
     full = 100 * disk.used / (disk.used + disk.free)
-    page.rows.append(Row(f"disk / {full:.0f}% full, {disk.free / 1e9:.0f} GB free", grade(full, 85, 95)))
+    space = f"{full:.0f}% full, {disk.free / 1e9:.0f} GB free"
+    page.rows.append(Row(f"disk / {space}", grade(full, 85, 95), "disk", space.replace(" full", "")))
     if root_is_read_only(Path("/proc/mounts").read_text()):
-        page.rows.append(Row("disk / is READ-ONLY", "bad"))
+        page.rows.append(Row("disk / is READ-ONLY", "bad", "disk", "READ-ONLY"))
     heat = [int(zone.read_text()) / 1000 for zone in Path("/sys/class/thermal").glob("thermal_zone*/temp") if zone.is_file()]
     if heat:
-        page.rows.append(Row(f"hottest sensor {max(heat):.0f} C", grade(max(heat), 78, 88)))
+        page.rows.append(Row(f"hottest sensor {max(heat):.0f} C", grade(max(heat), 78, 88), "heat", f"{max(heat):.0f} C"))
     if throttled := (output("vcgencmd", "get_throttled") or "").removeprefix("throttled="):  # Pis only
         flags = int(throttled, 16)
         if flags & 1:
-            row = Row("power: too low NOW", "bad")
+            level, power = "bad", "too low NOW"
         elif flags & 0x10000:
-            row = Row("power: was too low since boot", "warn")
+            level, power = "warn", "was too low since boot"
         else:
-            row = Row("power: fine")
-        page.rows.append(row)
+            level, power = "ok", "fine"
+        page.rows.append(Row(f"power: {power}", level, "power", power))
     return page
 
 
@@ -120,13 +130,14 @@ def services() -> Page:
         if shown.get("LoadState") != "loaded":
             continue
         state = shown.get("ActiveState", "unknown")
-        page.rows.append(Row(f"{unit}: {state}", "ok" if state == "active" or not wanted else "bad"))
+        mark = {"active": "yes", "inactive": "no"}.get(state, "")
+        page.rows.append(Row(f"{unit}: {state}", "ok" if state == "active" or not wanted else "bad", short=unit if mark else "", mark=mark))
     listed = output("systemctl", "list-units", "--failed", "--no-legend", "--plain")
     if listed is None:
         page.rows.append(Row("can't list failed units", "warn"))
         return page
     failed = [line.split()[0] for line in listed.splitlines() if line]
-    page.rows.append(Row(f"{len(failed)} failed units" if failed else "no failed units", "warn" if failed else "ok"))
+    page.rows.append(Row(f"{len(failed)} failed units" if failed else "no failed units", "warn" if failed else "ok", mark="no" if failed else "yes"))
     page.rows += [Row(unit, "warn") for unit in failed]
     return page
 
@@ -139,24 +150,38 @@ def reaches(host: str, port: int) -> bool:
         return False
 
 
+def address_row(name: str, address: str) -> Row:
+    icon = "wifi" if name.startswith("wl") else "cable" if name.startswith("e") else ""
+    return Row(f"{name} {address}", icon=icon, short=address if icon else "")
+
+
 def network() -> Page:
     page = Page("Network")
     links = json.loads(output("ip", "-j", "-4", "addr", "show", "scope", "global") or "[]")
     own = [(link["ifname"], address["local"]) for link in links for address in link.get("addr_info", [])
            if not re.match(r"cni|flannel|docker|br-|veth|virbr", link["ifname"])]
-    page.rows += [Row(f"{name} {address}") for name, address in own[:3]] or [Row("no address", "bad")]
+    page.rows += [address_row(name, address) for name, address in own[:3]] or [Row("no address", "bad")]
     routes = json.loads(output("ip", "-j", "-4", "route", "show", "default") or "[]")
     gateway = routes[0].get("gateway", "") if routes else ""
     answers = bool(gateway) and output("ping", "-q", "-c", "1", "-W", "2", gateway) is not None
-    page.rows.append(Row(f"gateway {gateway} {'answers' if answers else 'is silent'}" if gateway else "no default route", "ok" if answers else "bad"))
+    if gateway:
+        page.rows.append(Row(f"gateway {gateway} {'answers' if answers else 'is silent'}", "ok" if answers else "bad", "router", gateway, "yes" if answers else "no"))
+    else:
+        page.rows.append(Row("no default route", "bad"))
     try:
         socket.getaddrinfo("deb.debian.org", 443)
-        page.rows.append(Row("DNS works"))
+        page.rows.append(Row("DNS works", "ok", "globe", "DNS", "yes"))
     except OSError:
-        page.rows.append(Row("DNS is failing", "bad"))
+        page.rows.append(Row("DNS is failing", "bad", "globe", "DNS", "no"))
     up = reaches(*PROXY)
-    page.rows.append(Row("Teleport's door answers" if up else "Teleport's door is shut", "ok" if up else "bad"))
+    page.rows.append(Row("Teleport's door answers" if up else "Teleport's door is shut", "ok" if up else "bad",
+                         "door", "Teleport", "yes" if up else "no"))
     return page
+
+
+def error_row(line: str) -> Row:
+    unit = line.removeprefix("Failed to start ")
+    return Row(line, "warn") if unit == line else Row(line, "warn", "no", unit)
 
 
 def errors() -> tuple[Page, str]:
@@ -164,9 +189,33 @@ def errors() -> tuple[Page, str]:
     journal = output("journalctl", "-b", "-p", "err", "-n", "60", "--no-pager", "-q", "-o", "cat", timeout=12)
     if journal is None:
         return Page("Last errors", [Row("can't read the journal", "bad")]), "can't read the journal"
-    lines = [SECRETISH.sub(r"\1<hidden>", line) for line in journal.splitlines()]
+    lines = [SECRETISH.sub(r"\1<hidden>", line.strip()) for line in journal.splitlines()]
     recent = list(dict.fromkeys(reversed(lines)))
-    return Page("Last errors", [Row(line, "warn") for line in recent] or [Row("none since boot")]), "\n".join(recent)
+    return Page("Last errors", [error_row(line) for line in recent] or [Row("none since boot", mark="yes")]), "\n".join(recent)
+
+
+# Never whole command lines: they can hold passwords.
+DETAIL: dict[str, Sequence[str]] = {
+    "Most memory": ["ps", "-eo", "rss,pcpu,etime,comm", "--sort=-rss"],
+    "Most CPU": ["ps", "-eo", "pcpu,rss,etime,comm", "--sort=-pcpu"],
+    "Disk space": ["df", "-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "overlay", "-x", "squashfs", "-x", "efivarfs"],
+    "Drives": ["lsblk", "-i", "-e", "7", "-o", "NAME,SIZE,FSTYPE,MOUNTPOINT,MODEL"],
+    "Addresses": ["ip", "-br", "addr"],
+    "Routes": ["ip", "route"],
+    "Name servers": ["grep", "-v", "^#", "/etc/resolv.conf"],
+    "Kernel warnings, newest first": ["journalctl", "-k", "-b", "-p", "warning", "-n", "20", "-r", "--no-pager", "-q", "-o", "short"],
+    "Teleport's log, newest first": ["journalctl", "-u", "teleport", "-b", "-n", "20", "-r", "--no-pager", "-q", "-o", "cat"],
+}
+
+
+def detail() -> list[dict[str, str]]:
+    """More than the screen holds, for a phone on the stick's own Wi-Fi."""
+    sections = []
+    for title, argv in DETAIL.items():
+        found = output(*argv)
+        text = "couldn't look" if found is None else SECRETISH.sub(r"\1<hidden>", "\n".join(found.splitlines()[:20])) or "nothing"
+        sections.append({"title": title, "text": text.encode("ascii", "replace").decode()[:SECTION_LIMIT]})
+    return sections
 
 
 def fitted(text: str) -> str:
@@ -190,8 +239,9 @@ def make_report(host: str, nonce: str) -> dict[str, object]:
         "type": "report", "host": host, "stamp": stamp, "nonce": nonce,
         "level": max((page.level for page in checks), key=RANK.__getitem__),
         "pages": [{"title": page.title, "level": page.level,
-                   "rows": [asdict(Row(fitted(row.text), row.level)) for row in page.rows[:ROWS]]} for page in [*checks, last]],
+                   "rows": [row.for_screen() for row in page.rows[:ROWS]]} for page in [*checks, last]],
         "text": text.encode("ascii", "replace").decode()[:TEXT_LIMIT],
+        "detail": detail(),
     }
 
 
@@ -236,7 +286,7 @@ class Guard:
         if nonce not in self.nonces:
             return Verdict(None, "Refused: that request is too old. Try again.")
         self.nonces.remove(nonce)
-        stick = signed_by_enrolled(self.sticks, f"brick-rescue|{self.host}|{nonce}|{command}", signature)
+        stick = signed_by_enrolled(self.sticks, f"necromancer|{self.host}|{nonce}|{command}", signature)
         if stick is None:
             return Verdict(None, f"Refused: this stick isn't enrolled on {self.host}.")
         return Verdict(COMMANDS[command], stick)
@@ -302,7 +352,7 @@ def serve(port: Port, guard: Guard, dry_run: bool) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("port", help="the stick's serial port, e.g. /dev/ttyACM0")
-    parser.add_argument("--sticks", type=Path, default=Path("/etc/brick-rescue/sticks"))
+    parser.add_argument("--sticks", type=Path, default=Path("/etc/necromancer/sticks"))
     parser.add_argument("--dry-run", action="store_true", help="check commands but only say what would run")
     parser.add_argument("--public-key", action="store_true", help="print the stick's public key, to enrol it, and stop")
     args = parser.parse_args(argv)
