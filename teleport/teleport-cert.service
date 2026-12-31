@@ -1,0 +1,9 @@
+[Unit]
+Description=Renew Teleport's certificate (Let's Encrypt, DNS-01)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/teleport-cert
+UMask=0077

@@ -1,0 +1,10 @@
+[Unit]
+Description=Renew Teleport's certificate daily when it's due
+
+[Timer]
+OnCalendar=*-*-* 04:20
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

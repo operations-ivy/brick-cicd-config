@@ -1,0 +1,29 @@
+#!/bin/sh
+# Open SSH on this host for a while (default 60 minutes), then close it again.
+# Installed as /usr/local/sbin/brick-ssh-open on every Teleport host; run as
+# root by scripts/break-glass, or by hand at the console.
+#
+# Only ever closes SSH where SSH is disabled at boot. While ssh.service is
+# still enabled (before the cutover to Teleport) it changes nothing, so it
+# can't lock anyone out early. The closing timer is set before SSH opens: if
+# it can't be set, SSH stays shut. Sessions already open survive the close.
+set -eu
+minutes=${1:-60}
+case $minutes in
+    '' | *[!0-9]* | 0*) echo "usage: brick-ssh-open [minutes, 1-480]" >&2; exit 2 ;;
+esac
+[ "${#minutes}" -le 3 ] && [ "$minutes" -le 480 ] || { echo "brick-ssh-open: at most 480 minutes" >&2; exit 2; }
+
+if systemctl is-enabled --quiet ssh.service; then
+    systemctl start ssh.service
+    echo "$(hostname): SSH is always on here (ssh.service is enabled); nothing to open"
+    exit 0
+fi
+
+systemctl stop brick-ssh-close.timer 2>/dev/null || true
+systemctl reset-failed brick-ssh-close.service 2>/dev/null || true
+systemd-run --quiet --collect --unit=brick-ssh-close --on-active="${minutes}m" \
+    /bin/sh -c 'systemctl is-enabled --quiet ssh.service || systemctl stop ssh.service'
+systemctl start ssh.service
+logger -p auth.warning -t brick-ssh-open "SSH opened for $minutes minutes" || true
+echo "$(hostname): SSH is open for $minutes minutes"

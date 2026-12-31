@@ -1,0 +1,14 @@
+# A host reached through Teleport. It dials out to the proxy: no inbound port.
+version: v3
+teleport:
+  nodename: @NODENAME@
+  data_dir: /var/lib/teleport
+  proxy_server: teleport.brick.nozdormu.cloud:3080
+  diag_addr: 127.0.0.1:3000
+  join_params: {method: token, token_name: /var/lib/teleport/join-token}
+  log: {severity: INFO, format: {output: text}}
+auth_service: {enabled: false}
+proxy_service: {enabled: false}
+ssh_service:
+  enabled: true
+  labels: {site: brick, role: agent, hostname: @NODENAME@}

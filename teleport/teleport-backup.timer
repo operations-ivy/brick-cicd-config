@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly Teleport backup
+
+[Timer]
+OnCalendar=*-*-* 04:50
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

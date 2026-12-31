@@ -1,0 +1,31 @@
+# Teleport on sprawl-worker-3: auth, proxy and this host's own SSH service.
+# A systemd service, not a pod: it's how the cluster gets fixed, so it can't
+# need the cluster. LAN only.
+version: v3
+teleport:
+  nodename: @NODENAME@
+  data_dir: /var/lib/teleport
+  auth_server: 127.0.0.1:3025
+  diag_addr: 127.0.0.1:3000
+  log: {severity: INFO, format: {output: text}}
+auth_service:
+  enabled: true
+  cluster_name: teleport.brick.nozdormu.cloud  # permanent: it's in every certificate
+  listen_addr: 127.0.0.1:3025  # agents join through the proxy
+  proxy_listener_mode: multiplex
+  authentication:
+    type: local
+    second_factors: [webauthn, otp]
+    webauthn: {rp_id: teleport.brick.nozdormu.cloud}
+proxy_service:
+  enabled: true
+  web_listen_addr: 0.0.0.0:3080
+  public_addr: teleport.brick.nozdormu.cloud:3080
+  https_keypairs:
+    - key_file: /etc/teleport-tls/teleport.key
+      cert_file: /etc/teleport-tls/teleport.crt
+  https_keypairs_reload_interval: 1h
+ssh_service:
+  enabled: true
+  listen_addr: 127.0.0.1:3022  # only the proxy, on this same host, dials it
+  labels: {site: brick, role: server, hostname: @NODENAME@}
