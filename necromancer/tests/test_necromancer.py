@@ -115,6 +115,33 @@ class Report(unittest.TestCase):
         self.assertEqual(report["level"], "bad")
 
 
+class Logs(unittest.TestCase):
+    class Stub:
+        def __init__(self, replies):
+            self.sent = []
+            self.replies = replies
+        def send(self, message):
+            self.sent.append(message)
+        def messages(self, seconds):
+            yield from self.replies
+            raise OSError("stop")
+
+    def logs(self, port):
+        return [m["text"] for m in port.sent if m.get("type") == "log"]
+
+    def test_it_logs_that_it_started_read_only(self):
+        port = self.Stub([])
+        with self.assertRaises(OSError):
+            necromancer.serve(port, necromancer.Guard("host-1", Path("/nope")), rescue=False, dry_run=False)
+        self.assertTrue(any("read-only" in line for line in self.logs(port)))
+
+    def test_a_rescue_outcome_is_logged(self):
+        port = self.Stub([{"type": "command", "command": "reboot", "nonce": "x", "signature": "00"}])
+        with self.assertRaises(OSError):
+            necromancer.serve(port, necromancer.Guard("host-1", Path("/nope")), rescue=True, dry_run=True)
+        self.assertTrue(any("reboot:" in line for line in self.logs(port)))
+
+
 class RunsSafely(unittest.TestCase):
     def test_find_port_prefers_the_stable_name(self) -> None:
         with mock.patch.object(necromancer.glob, "glob", side_effect=[["/dev/serial/by-id/usb-Espressif_USB_JTAG-x"], ["/dev/ttyACM0"]]):

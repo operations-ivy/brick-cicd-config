@@ -401,6 +401,8 @@ void draw() {
     rgbLedWrite(kLight, (ink >> 16 & 255) / 10, (ink >> 8 & 255) / 10, (ink & 255) / 10);
 }
 
+bool plainName(const String& name);
+
 void saveReport() {
     static String saved;  // once per plug-in and host
     if (!haveCard || saved == host) return;
@@ -410,6 +412,17 @@ void saveReport() {
     file.print(report["text"] | "");
     file.close();
     saved = host;
+}
+
+// A line from the sender, kept on the card so a failure survives the host and a
+// reboot. The host writes nothing for this; the stick does.
+void appendLog(const String& who, const String& text) {
+    if (!haveCard || !plainName(who) || text.isEmpty()) return;
+    SD_MMC.mkdir("/necromancer");
+    File file = SD_MMC.open("/necromancer/log-" + who + ".txt", FILE_APPEND);
+    if (!file) return;
+    file.println(text);
+    file.close();
 }
 
 bool plainName(const String& name) {  // it goes into a file name
@@ -447,6 +460,8 @@ void received(const String& text) {
         dirty = true;
     } else if (type == "result") {
         say(in["text"] | "Done.", 15000);
+    } else if (type == "log") {
+        appendLog(in["host"] | host, in["text"] | "");
     }
 #ifdef STICK_DEBUG
     else if (type == "press") pressed(in["held"] | false);
@@ -490,12 +505,20 @@ String webPage(bool detail) {
     if (detail)
         for (JsonObject section : report["detail"].as<JsonArray>())
             body += "<details><summary>" + escaped(section["title"] | "") + "</summary><pre class=wide>" + escaped(section["text"] | "") + "</pre></details>";
+    if (detail) body += "<p><a href=/log.txt>what the sender logged</a></p>";
     return body;
 }
 
 void startWeb() {
     web.on("/", HTTP_GET, [] { web.send(200, "text/html; charset=utf-8", webPage(fromPhone())); });
     web.on("/report.txt", HTTP_GET, [] { web.send(200, "text/plain; charset=utf-8", report["text"] | ""); });
+    web.on("/log.txt", HTTP_GET, [] {
+        String name = "/necromancer/log-" + host + ".txt";
+        if (!haveCard || host.isEmpty() || !SD_MMC.exists(name)) return web.send(404, "text/plain; charset=utf-8", "no log yet");
+        File file = SD_MMC.open(name);
+        web.streamFile(file, "text/plain; charset=utf-8");
+        file.close();
+    });
     web.onNotFound([] {
         if (!fromPhone() || web.method() != HTTP_GET) return web.send(404, "text/plain", "Not found");
         web.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/");  // how a phone notices a sign-in page

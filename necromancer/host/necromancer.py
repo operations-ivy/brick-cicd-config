@@ -343,6 +343,8 @@ def run_rescue(argv: Sequence[str]) -> str:
 
 
 def serve(port: Port, guard: Guard, rescue: bool, dry_run: bool) -> None:
+    port.send({"type": "log", "host": guard.host,
+               "text": f"necromancer reporting{' with --rescue' if rescue else ' (read-only)'}"})
     while True:
         port.send(make_report(guard.host, guard.fresh_nonce()))
         for message in port.messages(REPORT_SECONDS):
@@ -353,8 +355,10 @@ def serve(port: Port, guard: Guard, rescue: bool, dry_run: bool) -> None:
                 continue
             argv, reason = guard.allow(message)
             print(f"{message.get('command')}: {'allowed for ' if argv else ''}{reason}", flush=True)
-            port.send({"type": "result", "text": reason if argv is None else
-                       f"Would run: {' '.join(argv)}" if dry_run else run_rescue(argv)})
+            outcome = reason if argv is None else f"Would run: {' '.join(argv)}" if dry_run else run_rescue(argv)
+            port.send({"type": "result", "text": outcome})
+            # Persist the rescue to the stick's card, so it survives the host.
+            port.send({"type": "log", "host": guard.host, "text": f"{message.get('command')}: {outcome}"})
 
 
 def find_port() -> str | None:

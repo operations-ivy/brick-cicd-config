@@ -1340,6 +1340,22 @@ tar -C necromancer/host -cf - . | ssh <host> 'mkdir -p ~/rs && tar -xf - -C ~/rs
 ssh <host> 'sudo sh ~/rs/install.sh stick-1 <its serial>; rm -rf ~/rs' <stick-1.pem
 ```
 
+**Windows (`host/necromancer.ps1`): same idea, no install.** Windows PowerShell
+5.1 and .NET (both built into Windows 10/11) are enough; it reads through CIM/WMI
+and talks to the stick's COM port, writing nothing to the PC and stopping on
+Ctrl-C or unplug. It only reads; there is no rescue side on Windows.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File necromancer.ps1 -LogFile necromancer.log
+```
+
+**Logs.** The stick keeps what the sender tells it on its SD card
+(`/necromancer/log-<host>.txt`), which outlives the host and a reboot; read it
+at `http://<stick>/log.txt` or from the phone page. The senders log when they
+start, each report, and every rescue outcome. `-LogFile` (Windows) or the
+process's stderr also keeps a copy on the machine you run from -- the only way
+to catch a failure to open the port, before the stick can log anything.
+
 Build and flash: `cd necromancer/firmware && pio run -t upload`. Wi-Fi comes
 from home-assistant's `esphome/secrets.yaml`. An update keeps the key and PIN;
 erasing the flash doesn't, so enrol it again. The `debug` build adds
