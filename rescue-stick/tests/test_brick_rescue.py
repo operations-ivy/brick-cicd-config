@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "host"))
 import brick_rescue as rescue  # noqa: E402
@@ -87,11 +88,17 @@ class Report(unittest.TestCase):
         def broken() -> rescue.Page:
             raise OSError("disk gone")
         broken.__name__ = "health"
-        original, rescue.health = rescue.health, broken
-        self.addCleanup(setattr, rescue, "health", original)
-        report = rescue.make_report("host-1", "00")
+        with mock.patch.object(rescue, "health", broken):
+            report = rescue.make_report("host-1", "00")
         self.assertEqual(report["level"], "bad")
         self.assertEqual([page["title"] for page in report["pages"]], ["Health", "Services", "Network", "Last errors"])
+
+    def test_not_being_able_to_look_is_not_all_clear(self) -> None:
+        with mock.patch.object(rescue, "output", return_value=None):
+            report = rescue.make_report("host-1", "00")
+        self.assertNotIn("none since boot", report["text"])
+        self.assertNotIn("no failed units", report["text"])
+        self.assertEqual(report["level"], "bad")
 
 
 if __name__ == "__main__":

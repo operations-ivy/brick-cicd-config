@@ -23,14 +23,20 @@ def draw(name: str, size: int, font_file: str) -> str:
         glyphs.append(f"{{{len(bits) // 8},{width},{height},{width},0,{-ascent}}}")
         bits += "".join("1" if image.getpixel((column, row)) else "0" for row in range(height) for column in range(width))
     bits += "0" * (-len(bits) % 8)
-    data = ",".join(str(int(bits[at:at + 8], 2)) for at in range(0, len(bits), 8))
+    data = ",".join(map(str, int(bits, 2).to_bytes(len(bits) // 8, "big")))
     return (f"static const uint8_t {name}Bits[] PROGMEM = {{{data}}};\n"
             f"static const lgfx::GFXglyph {name}Glyphs[] PROGMEM = {{{','.join(glyphs)}}};\n"
             f"static const lgfx::GFXfont {name}((uint8_t*){name}Bits, (lgfx::GFXglyph*){name}Glyphs, {FIRST}, {LAST}, {size});\n")
 
 
-font_file = subprocess.run(["fc-match", "-f", "%{file}", "Terminus (TTF)"], check=True, capture_output=True, text=True).stdout
-assert "erminus" in font_file, f"Terminus isn't installed: got {font_file}"
-Path(__file__).with_name("src").joinpath("terminus.h").write_text(
-    "// Made by make_font.py from Terminus (SIL OFL 1.1). Don't edit.\n#pragma once\n#include <LovyanGFX.hpp>\n"
-    + "".join(draw(name, size, font_file) for name, size in SIZES.items()))
+def main() -> None:
+    font_file = subprocess.run(["fc-match", "-f", "%{file}", "Terminus (TTF)"], check=True, capture_output=True, text=True).stdout
+    if "erminus" not in font_file:
+        raise SystemExit(f"Terminus isn't installed: got {font_file}")
+    Path(__file__).with_name("src").joinpath("terminus.h").write_text(
+        "// Made by make_font.py from Terminus (SIL OFL 1.1). Don't edit.\n#pragma once\n#include <LovyanGFX.hpp>\n"
+        + "".join(draw(name, size, font_file) for name, size in SIZES.items()))
+
+
+if __name__ == "__main__":
+    main()

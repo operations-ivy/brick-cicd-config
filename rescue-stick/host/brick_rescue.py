@@ -28,6 +28,7 @@ from collections import deque
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 PROXY = ("teleport.brick.nozdormu.cloud", 3080)
 REPORT_SECONDS = 20
@@ -59,12 +60,13 @@ class Page:
         return max((row.level for row in self.rows), key=RANK.__getitem__, default="ok")
 
 
-def output(*argv: str, timeout: float = 6) -> str:
-    """A command's output, or "" if it fails: a broken host still gets a report."""
+def output(*argv: str, timeout: float = 6) -> str | None:
+    """A command's output, or None if it failed: "nothing wrong" and "couldn't look" must differ."""
     try:
-        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, errors="replace").stdout.strip()
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, errors="replace")
     except (OSError, subprocess.SubprocessError):
-        return ""
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
 
 
 def grade(value: float, warn: float, bad: float) -> str:
@@ -95,22 +97,35 @@ def health() -> Page:
     heat = [int(zone.read_text()) / 1000 for zone in Path("/sys/class/thermal").glob("thermal_zone*/temp") if zone.is_file()]
     if heat:
         page.rows.append(Row(f"hottest sensor {max(heat):.0f} C", grade(max(heat), 78, 88)))
-    if throttled := output("vcgencmd", "get_throttled").removeprefix("throttled="):
+    if throttled := (output("vcgencmd", "get_throttled") or "").removeprefix("throttled="):  # Pis only
         flags = int(throttled, 16)
-        page.rows.append(Row("power: too low NOW" if flags & 1 else "power: was too low since boot" if flags & 0x10000 else "power: fine",
-                             "bad" if flags & 1 else "warn" if flags & 0x10000 else "ok"))
+        if flags & 1:
+            row = Row("power: too low NOW", "bad")
+        elif flags & 0x10000:
+            row = Row("power: was too low since boot", "warn")
+        else:
+            row = Row("power: fine")
+        page.rows.append(row)
     return page
 
 
 def services() -> Page:
     page = Page("Services")
     for unit, wanted in (("teleport", True), ("k3s", True), ("k3s-agent", True), ("NetworkManager", True), ("ssh", False)):
-        shown = dict(line.split("=", 1) for line in output("systemctl", "show", unit, "-p", "LoadState,ActiveState,SubState").splitlines())
+        properties = output("systemctl", "show", unit, "-p", "LoadState,ActiveState")
+        if properties is None:
+            page.rows.append(Row("systemd isn't answering", "bad"))
+            return page
+        shown = dict(line.split("=", 1) for line in properties.splitlines())
         if shown.get("LoadState") != "loaded":
             continue
         state = shown.get("ActiveState", "unknown")
         page.rows.append(Row(f"{unit}: {state}", "ok" if state == "active" or not wanted else "bad"))
-    failed = [line.split()[0] for line in output("systemctl", "list-units", "--failed", "--no-legend", "--plain").splitlines() if line]
+    listed = output("systemctl", "list-units", "--failed", "--no-legend", "--plain")
+    if listed is None:
+        page.rows.append(Row("can't list failed units", "warn"))
+        return page
+    failed = [line.split()[0] for line in listed.splitlines() if line]
     page.rows.append(Row(f"{len(failed)} failed units" if failed else "no failed units", "warn" if failed else "ok"))
     page.rows += [Row(unit, "warn") for unit in failed]
     return page
@@ -132,8 +147,7 @@ def network() -> Page:
     page.rows += [Row(f"{name} {address}") for name, address in own[:3]] or [Row("no address", "bad")]
     routes = json.loads(output("ip", "-j", "-4", "route", "show", "default") or "[]")
     gateway = routes[0].get("gateway", "") if routes else ""
-    answers = bool(gateway) and bool(output("ping", "-q", "-c", "1", "-W", "2", gateway)) and \
-        subprocess.run(["ping", "-q", "-c", "1", "-W", "2", gateway], capture_output=True).returncode == 0
+    answers = bool(gateway) and output("ping", "-q", "-c", "1", "-W", "2", gateway) is not None
     page.rows.append(Row(f"gateway {gateway} {'answers' if answers else 'is silent'}" if gateway else "no default route", "ok" if answers else "bad"))
     try:
         socket.getaddrinfo("deb.debian.org", 443)
@@ -147,8 +161,10 @@ def network() -> Page:
 
 def errors() -> tuple[Page, str]:
     """The newest distinct errors of this boot, and a longer list for the card."""
-    lines = output("journalctl", "-b", "-p", "err", "-n", "60", "--no-pager", "-o", "cat", timeout=12).splitlines()
-    lines = [SECRETISH.sub(r"\1<hidden>", line) for line in lines]
+    journal = output("journalctl", "-b", "-p", "err", "-n", "60", "--no-pager", "-q", "-o", "cat", timeout=12)
+    if journal is None:
+        return Page("Last errors", [Row("can't read the journal", "bad")]), "can't read the journal"
+    lines = [SECRETISH.sub(r"\1<hidden>", line) for line in journal.splitlines()]
     recent = list(dict.fromkeys(reversed(lines)))
     return Page("Last errors", [Row(line, "warn") for line in recent] or [Row("none since boot")]), "\n".join(recent)
 
@@ -159,23 +175,22 @@ def fitted(text: str) -> str:
 
 
 def make_report(host: str, nonce: str) -> dict[str, object]:
-    pages = []
+    checks: list[Page] = []
     for make in (health, services, network):
         try:
-            pages.append(make())
+            checks.append(make())
         except Exception as error:  # noqa: BLE001 - one broken check mustn't hide the others
-            pages.append(Page(make.__name__.title(), [Row(f"check failed: {error}", "bad")]))
+            checks.append(Page(make.__name__.title(), [Row(f"check failed: {error}", "bad")]))
     last, log = errors()
-    pages.append(last)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     text = "\n\n".join([f"{host} at {time.strftime('%Y-%m-%d %H:%M:%S %Z')}",
-                        *(f"== {page.title} ({page.level})\n" + "\n".join(row.text for row in page.rows) for page in pages[:3]),
+                        *(f"== {page.title} ({page.level})\n" + "\n".join(row.text for row in page.rows) for page in checks),
                         f"== Last errors, newest first\n{log or 'none since boot'}"])
     return {
         "type": "report", "host": host, "stamp": stamp, "nonce": nonce,
-        "level": max((page.level for page in pages[:3]), key=RANK.__getitem__),
+        "level": max((page.level for page in checks), key=RANK.__getitem__),
         "pages": [{"title": page.title, "level": page.level,
-                   "rows": [asdict(Row(fitted(row.text), row.level)) for row in page.rows[:ROWS]]} for page in pages],
+                   "rows": [asdict(Row(fitted(row.text), row.level)) for row in page.rows[:ROWS]]} for page in [*checks, last]],
         "text": text.encode("ascii", "replace").decode()[:TEXT_LIMIT],
     }
 
@@ -197,6 +212,11 @@ def signed_by_enrolled(sticks: Path, statement: str, signature: str) -> str | No
     return None
 
 
+class Verdict(NamedTuple):
+    argv: Sequence[str] | None
+    reason: str  # the stick's name if allowed, otherwise why not
+
+
 class Guard:
     """Decides whether a command from the stick may run."""
 
@@ -208,18 +228,18 @@ class Guard:
         self.nonces.append(secrets.token_hex(16))
         return self.nonces[-1]
 
-    def allow(self, request: dict[str, object]) -> tuple[Sequence[str] | None, str]:
+    def allow(self, request: dict[str, object]) -> Verdict:
         """The command to run, or None and why not."""
         command, nonce, signature = (str(request.get(name, "")) for name in ("command", "nonce", "signature"))
         if command not in COMMANDS:
-            return None, "Refused: unknown command."
+            return Verdict(None, "Refused: unknown command.")
         if nonce not in self.nonces:
-            return None, "Refused: that request is too old. Try again."
+            return Verdict(None, "Refused: that request is too old. Try again.")
         self.nonces.remove(nonce)
         stick = signed_by_enrolled(self.sticks, f"brick-rescue|{self.host}|{nonce}|{command}", signature)
         if stick is None:
-            return None, f"Refused: this stick isn't enrolled on {self.host}."
-        return COMMANDS[command], stick
+            return Verdict(None, f"Refused: this stick isn't enrolled on {self.host}.")
+        return Verdict(COMMANDS[command], stick)
 
 
 class Port:
@@ -233,7 +253,8 @@ class Port:
     def send(self, message: dict[str, object]) -> None:
         data = json.dumps(message).encode() + b"\n"
         while data:
-            select.select([], [self.fd], [], 5)
+            if not select.select([], [self.fd], [], 5)[1]:
+                raise OSError("the stick stopped reading")
             data = data[os.write(self.fd, data[:512]):]
             time.sleep(0.004)  # the stick drops what it can't buffer
 
@@ -296,8 +317,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     try:
         serve(port, Guard(socket.gethostname(), args.sticks), args.dry_run)
-    except OSError as error:
-        print(f"finished: {error}")
+    except OSError as error:  # unplugged (systemd then stops the unit), or worth a restart
+        print(f"finished: {error}", file=sys.stderr)
+        return 1
     return 0
 
 
