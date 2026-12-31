@@ -1292,9 +1292,14 @@ shows that host's health, services, network and last errors in portrait, with
 no network or login needed. Icons (`firmware/src/icons.h`) stand in for words. Linux has to be running on the host.
 
 - **Reading it:** tap BOOT for the next page; the light is green, yellow or
-  red. The full report is saved on the card (`/necromancer/`) once per
-  plug-in, and served read-only on the LAN at the address on the screen
-  (plain HTTP, no login; lines that look like passwords or tokens are masked).
+  red. Health draws a gauge bar under each measured row and two live sparklines
+  (CPU and memory, as reports arrive). The full report is saved on the card
+  (`/necromancer/`) once per plug-in, and served read-only on the LAN at the
+  address on the screen (plain HTTP, no login; lines that look like passwords or
+  tokens are masked).
+- **Turning it:** hold BOOT, choose "Rotate screen", and the two circular
+  arrows turn the display 90 degrees a time (tap to pick a direction, hold to
+  turn); every page reflows and the choice is kept across unplugging.
 - **On a phone:** hold BOOT, choose "Phone Wi-Fi" and scan the QR code. The
   stick starts its own WPA2 network, `necromancer`, whose page adds processes,
   drives, routes and the kernel's and Teleport's logs. It works without the
@@ -1311,9 +1316,27 @@ no network or login needed. Icons (`firmware/src/icons.h`) stand in for words. L
   Its flash isn't encrypted: someone who takes it apart could read the Wi-Fi
   passwords and its key.
 
-Enrol it on a host (`teleport/install.sh` first, for `brick-ssh-open`; the
-serial is the address at the end of its `/dev/serial/by-id` name), with
-the stick in the laptop:
+A USB device can't read a computer's own state, so something on the host feeds
+the stick. There are two ways in, kept apart on purpose:
+
+**Reading a host (`host/peek`): nothing is installed.** The reporter only
+reads (`/proc`, `/sys`, and read-only commands); it writes nothing to the host,
+starts or stops no service, and is gone when you press Ctrl-C or pull the stick.
+It carries out no rescue commands, so it cannot make a host that is already in
+trouble any worse. Use it for testing and for a first look at a sick box:
+
+```bash
+necromancer/host/peek            # the stick is in this machine (sudo for more detail)
+necromancer/host/peek <host>     # the stick is in <host>: the script is piped
+                                 # over ssh and runs from memory, never saved there
+```
+
+**Enrolling a host (`host/install.sh`): the one lasting step, and the only one
+that can act.** Do it on a healthy host, deliberately: it stores the stick's
+public key and a udev rule so that plugging the stick in later starts a
+`--rescue` reporter (the one that can open SSH or restart a service). Run
+`teleport/install.sh` first, for `brick-ssh-open`. The serial is the tail of
+the stick's `/dev/serial/by-id` name.
 
 ```bash
 stick=$(ls /dev/serial/by-id/*Espressif_USB_JTAG*)
@@ -1321,6 +1344,22 @@ necromancer/host/necromancer.py --public-key "$stick" >stick-1.pem
 tar -C necromancer/host -cf - . | ssh <host> 'mkdir -p ~/rs && tar -xf - -C ~/rs'
 ssh <host> 'sudo sh ~/rs/install.sh stick-1 <its serial>; rm -rf ~/rs' <stick-1.pem
 ```
+
+**Windows (`host/necromancer.ps1`): same idea, no install.** Windows PowerShell
+5.1 and .NET (both built into Windows 10/11) are enough; it reads through CIM/WMI
+and talks to the stick's COM port, writing nothing to the PC and stopping on
+Ctrl-C or unplug. It only reads; there is no rescue side on Windows.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File necromancer.ps1 -LogFile necromancer.log
+```
+
+**Logs.** The stick keeps what the sender tells it on its SD card
+(`/necromancer/log-<host>.txt`), which outlives the host and a reboot; read it
+at `http://<stick>/log.txt` or from the phone page. The senders log when they
+start, each report, and every rescue outcome. `-LogFile` (Windows) or the
+process's stderr also keeps a copy on the machine you run from -- the only way
+to catch a failure to open the port, before the stick can log anything.
 
 Build and flash: `cd necromancer/firmware && pio run -t upload`. Wi-Fi comes
 from home-assistant's `esphome/secrets.yaml`. An update keeps the key and PIN;

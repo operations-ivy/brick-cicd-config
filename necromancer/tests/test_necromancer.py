@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
@@ -85,7 +86,15 @@ class Report(unittest.TestCase):
             for row in page["rows"]:
                 self.assertLessEqual(len(row["text"]), necromancer.COLUMNS)
                 self.assertTrue(row["text"].isascii())
+                self.assertLessEqual(set(row), {"text", "level", "icon", "mark", "fill"})
+                if "fill" in row:
+                    self.assertTrue(0 <= row["fill"] <= 100)
         self.assertLess(len(json.dumps(report)), 30000)  # the firmware drops longer lines
+
+    def test_fill_is_clamped_and_optional(self) -> None:
+        self.assertEqual(necromancer.Row("x", fill=250).for_screen()["fill"], 100)
+        self.assertEqual(necromancer.Row("x", fill=-5).for_screen()["fill"], 0)
+        self.assertNotIn("fill", necromancer.Row("x").for_screen())
 
     def test_the_stick_has_every_icon(self) -> None:
         drawn = set(re.findall(r'^    \{"(\w+)"', (Path(__file__).parent.parent / "firmware/src/icons.h").read_text(), re.MULTILINE))
@@ -113,6 +122,52 @@ class Report(unittest.TestCase):
         self.assertNotIn("none since boot", report["text"])
         self.assertNotIn("no failed units", report["text"])
         self.assertEqual(report["level"], "bad")
+
+
+class Logs(unittest.TestCase):
+    class Stub:
+        def __init__(self, replies: list[dict[str, object]]) -> None:
+            self.sent: list[dict[str, object]] = []
+            self.replies = replies
+
+        def send(self, message: dict[str, object]) -> None:
+            self.sent.append(message)
+
+        def messages(self, seconds: float) -> Iterator[dict[str, object]]:
+            yield from self.replies
+            raise OSError("stop")
+
+    def logs(self, port: "Logs.Stub") -> list[str]:
+        return [message["text"] for message in port.sent if message.get("type") == "log"]
+
+    def test_it_logs_that_it_started_read_only(self) -> None:
+        port = self.Stub([])
+        with self.assertRaises(OSError):
+            necromancer.serve(port, necromancer.Guard("host-1", Path("/nope")), rescue=False, dry_run=False)
+        self.assertTrue(any("read-only" in line for line in self.logs(port)))
+
+    def test_read_only_refuses_a_command(self) -> None:
+        port = self.Stub([{"type": "command", "command": "reboot"}])
+        with mock.patch.object(necromancer, "run_rescue") as run, self.assertRaises(OSError):
+            necromancer.serve(port, necromancer.Guard("host-1", Path("/nope")), rescue=False, dry_run=False)
+        run.assert_not_called()
+        self.assertIn("only reads", " ".join(str(message.get("text", "")) for message in port.sent))
+
+    def test_a_rescue_outcome_is_logged(self) -> None:
+        port = self.Stub([{"type": "command", "command": "reboot", "nonce": "x", "signature": "00"}])
+        with self.assertRaises(OSError):
+            necromancer.serve(port, necromancer.Guard("host-1", Path("/nope")), rescue=True, dry_run=True)
+        self.assertIn("reboot: Refused: that request is too old. Try again.", self.logs(port))
+
+
+class RunsSafely(unittest.TestCase):
+    def test_find_port_prefers_the_stable_name(self) -> None:
+        with mock.patch.object(necromancer.glob, "glob", side_effect=[["/dev/serial/by-id/usb-Espressif_USB_JTAG-x"], ["/dev/ttyACM0"]]):
+            self.assertEqual(necromancer.find_port(), "/dev/serial/by-id/usb-Espressif_USB_JTAG-x")
+
+    def test_no_stick_is_a_clean_failure_not_a_crash(self) -> None:
+        with mock.patch.object(necromancer, "find_port", return_value=None):
+            self.assertEqual(necromancer.main([]), 1)
 
 
 if __name__ == "__main__":

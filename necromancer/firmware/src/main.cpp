@@ -34,8 +34,9 @@ constexpr uint32_t blue = 0x3e9fe1, violet = 0x9b60e4, ok = 0x6fb3a0, warn = 0xc
 constexpr int kButton = 0, kLight = 38;
 constexpr uint32_t kHoldMs = 900, kStaleMs = 90000;
 constexpr int kPinDigits = 4, kPinTries = 5;
-constexpr int kWidth = 172, kHeight = 320, kMargin = 6, kLine = 17;  // portrait, the USB plug at one end
-constexpr int kFooter = kHeight - 2 * kLine - 3;
+constexpr int kNativeW = 172, kNativeH = 320, kMargin = 6, kLine = 17;  // the panel's own size
+int kWidth = kNativeW, kHeight = kNativeH;  // the canvas now, which rotation may swap
+int kFooter = kNativeH - 2 * kLine - 3;
 
 class Screen : public lgfx::LGFX_Device {
     lgfx::Panel_ST7789 panel;
@@ -56,8 +57,8 @@ class Screen : public lgfx::LGFX_Device {
         auto glass = panel.config();
         glass.pin_cs = 42;
         glass.pin_rst = 39;
-        glass.panel_width = kWidth;
-        glass.panel_height = kHeight;
+        glass.panel_width = kNativeW;
+        glass.panel_height = kNativeH;
         glass.offset_x = 34;
         glass.invert = true;
         glass.readable = false;
@@ -82,10 +83,10 @@ constexpr Rescue kRescues[] = {
 };
 constexpr int kRescueCount = sizeof(kRescues) / sizeof(kRescues[0]);
 
-constexpr int kPhoneItem = kRescueCount, kBackItem = kRescueCount + 1;
+constexpr int kPhoneItem = kRescueCount, kRotateItem = kRescueCount + 1, kBackItem = kRescueCount + 2;
 constexpr char kPhoneNetwork[] = "necromancer";
 
-enum class View { report, menu, pin, message, phone };
+enum class View { report, menu, pin, message, phone, rotate };
 
 Screen screen;
 LGFX_Sprite canvas(&screen);
@@ -96,10 +97,13 @@ mbedtls_pk_context key;
 JsonDocument report;
 String line, nonce, host, message;
 View view = View::report;
-int page = 0, choice = 0, pinAt = 0;
+int page = 0, choice = 0, pinAt = 0, rotation = 2, turnChoice = 0;
 char pinTyped[kPinDigits + 1], pinFirst[kPinDigits + 1];
 bool choosingPin = false, confirmingPin = false, haveCard = false, phoneOn = false, dirty = true;
 uint32_t reportAt = 0, messageUntil = 0;
+constexpr int kHistory = 72;
+int8_t cpuHist[kHistory], memHist[kHistory];
+int histHead = 0, histCount = 0;
 
 int randomBytes(void*, unsigned char* out, size_t size) {
     esp_fill_random(out, size);
@@ -231,6 +235,8 @@ void pinDone() {
     say("Too many tries. This stick's key is erased; enrol it again.", 15000);
 }
 
+void applyRotation(int turn);
+
 void pressed(bool held) {
     dirty = true;
     switch (view) {
@@ -243,7 +249,13 @@ void pressed(bool held) {
             if (!held) choice = (choice + 1) % (kBackItem + 1);
             else if (choice == kBackItem) view = View::report;
             else if (choice == kPhoneItem) view = View::phone, phoneWifi(true);
+            else if (choice == kRotateItem) turnChoice = 1, view = View::rotate;
             else askPin(!store.isKey("pin"));
+            break;
+        case View::rotate:
+            if (!held) turnChoice = (turnChoice + 1) % 3;  // counter-clockwise, clockwise, back
+            else if (turnChoice == 2) choice = 0, view = View::menu;
+            else applyRotation(rotation + (turnChoice == 1 ? 1 : -1));  // stay here to keep turning
             break;
         case View::phone:
             view = View::report;
@@ -314,6 +326,36 @@ void placeFooter(const String& upper) {
     else drawIcon("no", kMargin + 18, kFooter + kLine + 1, colour::dim);
 }
 
+// A slim gauge: a track with `fill` percent lit in the row's colour.
+void gauge(int left, int top, int width, int fill, uint32_t ink) {
+    canvas.fillRect(left, top, width, 4, colour::raised);
+    int lit = width * (fill < 0 ? 0 : fill > 100 ? 100 : fill) / 100;
+    if (lit > 0) canvas.fillRect(left, top, lit, 4, ink);
+}
+
+// A filled line graph of one ring buffer, oldest to newest, 0..100 up the box.
+void sparkline(const String& label, const int8_t* ring, int top, int height) {
+    int left = kMargin + 34, width = kWidth - kMargin - left;
+    canvas.setFont(&Terminus16);
+    canvas.setTextColor(colour::dim);
+    canvas.drawString(label, kMargin, top + height - 14);
+    canvas.drawRect(left, top, width, height, colour::raised);
+    int previousX = -1, previousY = -1;
+    for (int at = 0; at < histCount; at++) {
+        int index = (histHead - histCount + at + kHistory * 2) % kHistory;
+        int value = ring[index];
+        if (value < 0) continue;
+        int x = left + (histCount <= 1 ? width : width * at / (histCount - 1));
+        int y = top + height - 1 - (height - 2) * (value > 100 ? 100 : value) / 100;
+        uint32_t ink = value >= 90 ? colour::bad : value >= 70 ? colour::warn : colour::ok;
+        canvas.drawLine(x, top + height - 1, x, y, (ink & 0xfefefe) >> 1);  // dim area under the curve
+        if (previousX >= 0) canvas.drawLine(previousX, previousY, x, y, ink);
+        canvas.fillRect(x - (x == left + width ? 1 : 0), y - 1, 2, 2, ink);  // the point
+        previousX = x;
+        previousY = y;
+    }
+}
+
 void drawReport() {
     JsonArray pages = report["pages"];
     if (pages.isNull() || !pages.size()) {
@@ -321,7 +363,7 @@ void drawReport() {
         canvas.setTextColor(colour::text);
         int top = wrapped("Plug me into a host.", 40);
         canvas.setTextColor(colour::dim);
-        wrapped("Waiting for its report...", top + 6);
+        wrapped(millis() < 45000 ? "Waiting for its report..." : "No report. This host isn't set up for me, or Linux isn't running.", top + 6);
         placeFooter(haveCard ? "SD card ready" : "no SD card");
         return;
     }
@@ -329,6 +371,7 @@ void drawReport() {
     JsonObject shown = pages[page];
     bool stale = millis() - reportAt > kStaleMs;
     bar(shown["title"] | "", String(page + 1) + "/" + pages.size(), stale ? colour::dim : levelColour(shown["level"] | "ok"));
+    bool health = !strcmp(shown["title"] | "", "Health");
     int top = 33;
     for (JsonObject row : shown["rows"].as<JsonArray>()) {
         uint32_t ink = !strcmp(row["level"] | "", "ok") ? colour::text : levelColour(row["level"] | "ok");
@@ -336,22 +379,81 @@ void drawReport() {
         if (top + kLine > kFooter) break;
         bool icon = drawIcon(row["icon"] | "", kMargin, top + 1, ink);
         bool mark = drawIcon(row["mark"] | "", kWidth - kMargin - kIconSize, top + 1, ink);
-        top = wrapped(row["text"] | "", top, icon ? kMargin + 18 : kMargin, mark ? kWidth - kMargin - 16 : kWidth - kMargin) + 2;
+        top = wrapped(row["text"] | "", top, icon ? kMargin + 18 : kMargin, mark ? kWidth - kMargin - 16 : kWidth - kMargin);
+        if (row["fill"].is<int>()) {
+            gauge(icon ? kMargin + 18 : kMargin, top, kWidth - kMargin - (icon ? kMargin + 18 : kMargin), row["fill"] | 0, ink);
+            top += 6;
+        }
+        top += 2;
+    }
+    // Two live sparklines fill the room left on the Health page.
+    if (health && histCount > 1 && kFooter - top >= 40) {
+        int height = (kFooter - top - 6) / 2;
+        if (height > 40) height = 40;
+        sparkline("CPU", cpuHist, top + 2, height);
+        sparkline("MEM", memHist, top + 6 + height, height);
     }
     placeFooter(stale ? "host went quiet" : host);
 }
 
+const char* menuLabel(int item) {
+    if (item == kBackItem) return "Back";
+    if (item == kRotateItem) return "Rotate screen";
+    if (item == kPhoneItem) return "Phone Wi-Fi";
+    return kRescues[item].label;
+}
+
 void drawMenu() {
     bar("Rescue", "", colour::violet);
-    canvas.setTextColor(colour::dim);
-    canvas.drawString(host, kMargin, 33);
-    for (int item = 0; item <= kBackItem; item++) {
-        int top = 62 + item * 30;
-        if (item == choice) canvas.fillRect(0, top - 5, kWidth, 28, colour::blue);
+    int count = kBackItem + 1, rowStep = 26, startTop = 52;
+    int visible = (kFooter - startTop) / rowStep;
+    if (visible < 1) visible = 1;
+    int first = count <= visible ? 0 : min(max(choice - visible / 2, 0), count - visible);  // keep the choice in view
+    for (int item = first; item < first + visible && item < count; item++) {
+        int top = startTop + (item - first) * rowStep;
+        if (item == choice) canvas.fillRect(0, top - 4, kWidth, rowStep - 2, colour::blue);
         canvas.setTextColor(item == choice ? colour::back : colour::text);
-        canvas.drawString(item == kBackItem ? "Back" : item == kPhoneItem ? "Phone Wi-Fi" : kRescues[item].label, kMargin, top);
+        canvas.drawString(menuLabel(item), kMargin, top);
     }
+    if (first + visible < count) canvas.fillTriangle(kWidth - 12, kFooter - 6, kWidth - 4, kFooter - 6, kWidth - 8, kFooter, colour::dim);
     footer("tap:  next", "hold: choose");
+}
+
+// A circular arrow, drawn point by point so it doesn't depend on arc-angle
+// conventions: a dim full track, a bright sweep, and a filled arrowhead.
+void arcArrow(int cx, int cy, int radius, bool clockwise, bool chosen) {
+    const float pi = 3.14159265f, top = -pi / 2, gap = 0.95f;  // the opening sits at the top
+    int thick = max(4, radius / 4);
+    uint32_t ink = chosen ? colour::blue : colour::dim;
+    for (float step = 0; step <= 2 * pi; step += 0.04f)  // the track
+        canvas.fillCircle(cx + radius * cosf(step), cy + radius * sinf(step), 1, colour::raised);
+    float from = top + gap / 2, to = top - gap / 2 + 2 * pi;  // clockwise sweep (angle grows clockwise, y is down)
+    for (float step = from; step <= to; step += 0.02f) {
+        float at = clockwise ? step : 2 * top - step;  // mirror for counter-clockwise
+        canvas.fillCircle(cx + radius * cosf(at), cy + radius * sinf(at), thick / 2.0f, ink);
+    }
+    float head = clockwise ? from : 2 * top - from;         // the moving end, where the head points
+    float tangent = head + (clockwise ? -pi / 2 : pi / 2);  // along the direction of travel
+    float hx = cx + radius * cosf(head), hy = cy + radius * sinf(head);
+    float wing = thick + 6, nose = thick + 9;
+    canvas.fillTriangle(hx + nose * cosf(tangent), hy + nose * sinf(tangent),
+                        hx + wing * cosf(head), hy + wing * sinf(head),
+                        hx - wing * cosf(head), hy - wing * sinf(head), ink);
+}
+
+void drawRotate() {
+    bar("Rotate", "", colour::violet);
+    int midY = (30 + kFooter - 24) / 2;
+    int leftX = kWidth / 4, rightX = 3 * kWidth / 4;
+    int radius = min(kWidth / 4 - 10, (kFooter - 24 - 40) / 2);
+    if (radius > 54) radius = 54;
+    arcArrow(leftX, midY, radius, false, turnChoice == 0);   // counter-clockwise
+    arcArrow(rightX, midY, radius, true, turnChoice == 1);   // clockwise
+    if (turnChoice == 2) canvas.fillRect(0, kFooter - 24, kWidth, 22, colour::blue);
+    canvas.setFont(&Terminus16);
+    canvas.setTextColor(turnChoice == 2 ? colour::back : colour::dim);
+    canvas.drawCenterString("Back", kWidth / 2, kFooter - 22);
+    footer(turnChoice == 2 ? "hold: back" : "hold: turn the screen", "tap:  choose");
 }
 
 void drawPin() {
@@ -361,11 +463,12 @@ void drawPin() {
         canvas.drawString(host, kMargin, 40 + kLine);
     }
     canvas.setFont(&Terminus24);
+    int boxes = kPinDigits * 40 - 6, originX = (kWidth - boxes) / 2, boxY = (30 + kFooter) / 2 - 21;
     for (int digit = 0; digit < kPinDigits; digit++) {
-        int left = 9 + digit * 40;
-        canvas.drawRect(left, 120, 34, 42, digit == pinAt ? colour::blue : colour::dim);
+        int left = originX + digit * 40;
+        canvas.drawRect(left, boxY, 34, 42, digit == pinAt ? colour::blue : colour::dim);
         canvas.setTextColor(colour::text);
-        canvas.drawCenterString(digit < pinAt ? "*" : digit == pinAt ? String(pinTyped[digit]) : String(""), left + 17, 129);
+        canvas.drawCenterString(digit < pinAt ? "*" : digit == pinAt ? String(pinTyped[digit]) : String(""), left + 17, boxY + 9);
     }
     canvas.setFont(&Terminus16);
     footer("tap:  count up", "hold: next digit");
@@ -374,13 +477,17 @@ void drawPin() {
 void drawPhone() {
     bar("Phone Wi-Fi", "", colour::blue);
     String password = phonePassword();
-    canvas.fillRect(6, 34, 160, 160, 0xFFFFFF);
-    canvas.qrcode("WIFI:T:WPA;S:" + String(kPhoneNetwork) + ";P:" + password + ";;", 14, 42, 144, 3);
+    int side = min(kWidth - 2 * kMargin, kFooter - 34 - 3 * kLine - 8);  // leave room for three lines
+    if (side > 170) side = 170;
+    int originX = (kWidth - side) / 2;
+    canvas.fillRect(originX, 34, side, side, 0xFFFFFF);
+    canvas.qrcode("WIFI:T:WPA;S:" + String(kPhoneNetwork) + ";P:" + password + ";;", originX + 6, 40, side - 12, 3);
+    int textTop = 34 + side + 6;
     canvas.setTextColor(colour::text);
-    canvas.drawString(kPhoneNetwork, kMargin, 202);
-    canvas.drawString(password, kMargin, 202 + kLine);
+    canvas.drawString(kPhoneNetwork, kMargin, textTop);
+    canvas.drawString(password, kMargin, textTop + kLine);
     canvas.setTextColor(colour::dim);
-    canvas.drawString("then " + WiFi.softAPIP().toString(), kMargin, 202 + 2 * kLine + 6);
+    canvas.drawString("then " + WiFi.softAPIP().toString(), kMargin, textTop + 2 * kLine);
     footer("tap:  back", "hold: turn off");
 }
 
@@ -391,6 +498,7 @@ void draw() {
     else if (view == View::menu) drawMenu();
     else if (view == View::pin) drawPin();
     else if (view == View::phone) drawPhone();
+    else if (view == View::rotate) drawRotate();
     else {
         bar("necromancer", "", colour::blue);
         canvas.setTextColor(colour::text);
@@ -401,6 +509,8 @@ void draw() {
     rgbLedWrite(kLight, (ink >> 16 & 255) / 10, (ink >> 8 & 255) / 10, (ink & 255) / 10);
 }
 
+bool plainName(const String& name);
+
 void saveReport() {
     static String saved;  // once per plug-in and host
     if (!haveCard || saved == host) return;
@@ -410,6 +520,17 @@ void saveReport() {
     file.print(report["text"] | "");
     file.close();
     saved = host;
+}
+
+// A line from the sender, kept on the card so a failure survives the host and a
+// reboot. The host writes nothing for this; the stick does.
+void appendLog(const String& who, const String& text) {
+    if (!haveCard || !plainName(who) || text.isEmpty()) return;
+    SD_MMC.mkdir("/necromancer");
+    File file = SD_MMC.open("/necromancer/log-" + who + ".txt", FILE_APPEND);
+    if (!file) return;
+    file.println(text);
+    file.close();
 }
 
 bool plainName(const String& name) {  // it goes into a file name
@@ -444,12 +565,33 @@ void received(const String& text) {
         nonce = in["nonce"] | "";
         reportAt = millis();
         saveReport();
+        int cpu = -1, mem = -1;
+        for (JsonObject page : report["pages"].as<JsonArray>())
+            if (!strcmp(page["title"] | "", "Health"))
+                for (JsonObject row : page["rows"].as<JsonArray>()) {
+                    if (!strcmp(row["icon"] | "", "chip")) cpu = row["fill"] | -1;
+                    if (!strcmp(row["icon"] | "", "memory")) mem = row["fill"] | -1;
+                }
+        if (cpu >= 0 || mem >= 0) {
+            cpuHist[histHead] = cpu;
+            memHist[histHead] = mem;
+            histHead = (histHead + 1) % kHistory;
+            if (histCount < kHistory) histCount++;
+        }
         dirty = true;
     } else if (type == "result") {
         say(in["text"] | "Done.", 15000);
+    } else if (type == "log") {
+        appendLog(in["host"] | host, in["text"] | "");
     }
 #ifdef STICK_DEBUG
     else if (type == "press") pressed(in["held"] | false);
+    else if (type == "rotate") applyRotation(in["turn"] | 2);
+    else if (type == "view") {  // jump straight to a page for a screenshot
+        String want = in["name"] | "report";
+        view = want == "menu" ? View::menu : want == "pin" ? View::pin : want == "phone" ? View::phone : want == "rotate" ? View::rotate : View::report;
+        choice = in["choice"] | 0; turnChoice = in["turn"] | 1; dirty = true;
+    }
     else if (type == "phone-page") Serial.println("PAGE " + hex(reinterpret_cast<const uint8_t*>(webPage(true).c_str()), webPage(true).length()));
     else if (type == "files") {
         File folder = SD_MMC.open(in["path"] | "/");
@@ -490,12 +632,20 @@ String webPage(bool detail) {
     if (detail)
         for (JsonObject section : report["detail"].as<JsonArray>())
             body += "<details><summary>" + escaped(section["title"] | "") + "</summary><pre class=wide>" + escaped(section["text"] | "") + "</pre></details>";
+    if (detail) body += "<p><a href=/log.txt>what the sender logged</a></p>";
     return body;
 }
 
 void startWeb() {
     web.on("/", HTTP_GET, [] { web.send(200, "text/html; charset=utf-8", webPage(fromPhone())); });
     web.on("/report.txt", HTTP_GET, [] { web.send(200, "text/plain; charset=utf-8", report["text"] | ""); });
+    web.on("/log.txt", HTTP_GET, [] {
+        String name = "/necromancer/log-" + host + ".txt";
+        if (!haveCard || host.isEmpty() || !SD_MMC.exists(name)) return web.send(404, "text/plain; charset=utf-8", "no log yet");
+        File file = SD_MMC.open(name);
+        web.streamFile(file, "text/plain; charset=utf-8");
+        file.close();
+    });
     web.onNotFound([] {
         if (!fromPhone() || web.method() != HTTP_GET) return web.send(404, "text/plain", "Not found");
         web.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/");  // how a phone notices a sign-in page
@@ -504,18 +654,31 @@ void startWeb() {
     web.begin();
 }
 
+// Point the panel a quarter-turn at a time and resize the canvas to match, so
+// every page reflows. Kept in NVS, so it survives an unplug.
+void applyRotation(int turn) {
+    rotation = (turn % 4 + 4) % 4;
+    screen.setRotation(rotation);
+    kWidth = screen.width();
+    kHeight = screen.height();
+    kFooter = kHeight - 2 * kLine - 3;
+    canvas.deleteSprite();
+    canvas.createSprite(kWidth, kHeight);
+    store.putInt("rot", rotation);
+    dirty = true;
+}
+
 void setup() {
     Serial.setRxBufferSize(32768);
     Serial.setTxTimeoutMs(50);  // don't hang where nobody reads the port
     Serial.begin(115200);
     pinMode(kButton, INPUT_PULLUP);
     screen.init();
-    screen.setRotation(2);  // upright portrait; 0 is the same upside down
     screen.setBrightness(160);
     canvas.setColorDepth(16);
     canvas.setPsram(true);
-    canvas.createSprite(kWidth, kHeight);
     store.begin("rescue");
+    applyRotation(store.getInt("rot", 2));  // 2 is upright portrait
     SD_MMC.setPins(14, 15, 16, 18, 17, 21);
     haveCard = SD_MMC.begin("/sdcard", false, false);
     WiFi.setHostname("necromancer");

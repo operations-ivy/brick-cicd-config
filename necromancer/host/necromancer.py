@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """The host's half of the rescue stick (README, "Necromancer, the rescue stick").
 
-udev starts it when the stick is plugged in (necromancer@<port>.service). It
-sends the stick a report on this host every 20 seconds, and runs a rescue
-command only when it carries a signature by a stick enrolled in
-/etc/necromancer/sticks/, over this host's name and a nonce that was sent in
-the last report or two and is used once. Standard library and Debian's own
-tools only: it has to work when little else does.
+Run it on the host you want to look at: `necromancer.py` finds the stick and
+reports on this host every 20 seconds. For diagnostics it only reads (/proc,
+/sys and read-only commands); it writes nothing to the host, starts and stops
+no service, and leaves nothing behind when it exits -- the stick is for a host
+that may already be in trouble, so the reporter can't make it worse. It runs a
+rescue command (which can restart things) only with --rescue and only when the
+command carries a signature by a stick enrolled in /etc/necromancer/sticks/,
+over this host's name and a nonce sent in the last report or two, used once.
+Standard library and Debian's own tools only: it has to work when little else
+does.
 """
 
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -23,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import termios
 import tty
 from collections import deque
 from collections.abc import Iterator, Sequence
@@ -53,9 +59,13 @@ class Row:
     icon: str = ""
     short: str = ""
     mark: str = ""
+    fill: int | None = None  # 0-100, for the stick's gauge bar and sparklines
 
-    def for_screen(self) -> dict[str, str]:
-        return {"text": fitted(self.short or self.text), "level": self.level, "icon": self.icon, "mark": self.mark}
+    def for_screen(self) -> dict[str, object]:
+        row: dict[str, object] = {"text": fitted(self.short or self.text), "level": self.level, "icon": self.icon, "mark": self.mark}
+        if self.fill is not None:
+            row["fill"] = max(0, min(100, self.fill))
+        return row
 
 
 @dataclass
@@ -93,20 +103,20 @@ def health() -> Page:
     lasted = f"{int(up // 86400)}d {int(up % 86400 // 3600)}h {int(up % 3600 // 60)}m"
     page.rows.append(Row(f"up {lasted}", "warn" if up < 600 else "ok", "clock", lasted))
     load, cores = os.getloadavg()[0], os.cpu_count() or 1
-    page.rows.append(Row(f"load {load:.1f} on {cores} cores", grade(load / cores, 1.5, 4), "chip", f"{load:.1f} on {cores} cores"))
+    page.rows.append(Row(f"load {load:.1f} on {cores} cores", grade(load / cores, 1.5, 4), "chip", f"{load:.1f} on {cores} cores", fill=round(100 * load / cores)))
     memory = {name: int(rest.split()[0]) for name, rest in
               (line.split(":") for line in Path("/proc/meminfo").read_text().splitlines())}
     used = 100 * (1 - memory["MemAvailable"] / memory["MemTotal"])
-    page.rows.append(Row(f"memory {used:.0f}% used", grade(used, 88, 96), "memory", f"{used:.0f}% used"))
+    page.rows.append(Row(f"memory {used:.0f}% used", grade(used, 88, 96), "memory", f"{used:.0f}% used", fill=round(used)))
     disk = shutil.disk_usage("/")
     full = 100 * disk.used / (disk.used + disk.free)
     space = f"{full:.0f}% full, {disk.free / 1e9:.0f} GB free"
-    page.rows.append(Row(f"disk / {space}", grade(full, 85, 95), "disk", space.replace(" full", "")))
+    page.rows.append(Row(f"disk / {space}", grade(full, 85, 95), "disk", space.replace(" full", ""), fill=round(full)))
     if root_is_read_only(Path("/proc/mounts").read_text()):
         page.rows.append(Row("disk / is READ-ONLY", "bad", "disk", "READ-ONLY"))
     heat = [int(zone.read_text()) / 1000 for zone in Path("/sys/class/thermal").glob("thermal_zone*/temp") if zone.is_file()]
     if heat:
-        page.rows.append(Row(f"hottest sensor {max(heat):.0f} C", grade(max(heat), 78, 88), "heat", f"{max(heat):.0f} C"))
+        page.rows.append(Row(f"hottest sensor {max(heat):.0f} C", grade(max(heat), 78, 88), "heat", f"{max(heat):.0f} C", fill=round(max(heat))))
     if throttled := (output("vcgencmd", "get_throttled") or "").removeprefix("throttled="):  # Pis only
         flags = int(throttled, 16)
         if flags & 1:
@@ -337,26 +347,55 @@ def run_rescue(argv: Sequence[str]) -> str:
     return (said[-1] if said else "Done.") if done.returncode == 0 else f"Failed: {said[-1] if said else done.returncode}"
 
 
-def serve(port: Port, guard: Guard, dry_run: bool) -> None:
+def answer(message: dict[str, object], guard: Guard, dry_run: bool) -> str:
+    """The outcome of a signed command: a refusal, what would run, or what running it said."""
+    argv, reason = guard.allow(message)
+    print(f"{message.get('command')}: {'allowed for ' if argv else ''}{reason}", flush=True)
+    if argv is None:
+        return reason
+    return f"Would run: {' '.join(argv)}" if dry_run else run_rescue(argv)
+
+
+def serve(port: Port, guard: Guard, *, rescue: bool, dry_run: bool) -> None:
+    port.send({"type": "log", "host": guard.host,
+               "text": f"necromancer reporting{' with --rescue' if rescue else ' (read-only)'}"})
     while True:
         port.send(make_report(guard.host, guard.fresh_nonce()))
         for message in port.messages(REPORT_SECONDS):
             if message.get("type") != "command":
                 continue
-            argv, reason = guard.allow(message)
-            print(f"{message.get('command')}: {'allowed for ' if argv else ''}{reason}", flush=True)
-            port.send({"type": "result", "text": reason if argv is None else
-                       f"Would run: {' '.join(argv)}" if dry_run else run_rescue(argv)})
+            if not rescue:
+                port.send({"type": "result", "text": "This reporter only reads; start it with --rescue to act."})
+                continue
+            outcome = answer(message, guard, dry_run)
+            port.send({"type": "result", "text": outcome})
+            # Persist the rescue to the stick's card, so it survives the host.
+            port.send({"type": "log", "host": guard.host, "text": f"{message.get('command')}: {outcome}"})
+
+
+def find_port() -> str | None:
+    """The stick's serial port, the stable by-id name first."""
+    stable = sorted(glob.glob("/dev/serial/by-id/*Espressif_USB_JTAG*"))
+    return next(iter(stable + sorted(glob.glob("/dev/ttyACM*"))), None)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("port", help="the stick's serial port, e.g. /dev/ttyACM0")
+    parser.add_argument("port", nargs="?", help="the stick's serial port; found automatically if left out")
     parser.add_argument("--sticks", type=Path, default=Path("/etc/necromancer/sticks"))
-    parser.add_argument("--dry-run", action="store_true", help="check commands but only say what would run")
+    parser.add_argument("--rescue", action="store_true", help="also carry out signed rescue commands (restarts things); off by default")
+    parser.add_argument("--dry-run", action="store_true", help="with --rescue, only say what would run")
     parser.add_argument("--public-key", action="store_true", help="print the stick's public key, to enrol it, and stop")
     args = parser.parse_args(argv)
-    port = Port(args.port)
+    path = args.port or find_port()
+    if path is None:
+        print("no rescue stick found: plug it in, or name its port", file=sys.stderr)
+        return 1
+    try:
+        port = Port(path)
+    except (OSError, termios.error) as error:
+        print(f"can't open the stick at {path}: {error}", file=sys.stderr)
+        return 1
     if args.public_key:
         port.send({"type": "hello?"})
         for message in port.messages(5):
@@ -366,7 +405,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("the stick didn't answer", file=sys.stderr)
         return 1
     try:
-        serve(port, Guard(socket.gethostname(), args.sticks), args.dry_run)
+        serve(port, Guard(socket.gethostname(), args.sticks), rescue=args.rescue, dry_run=args.dry_run)
     except OSError as error:  # unplugged (systemd then stops the unit), or worth a restart
         print(f"finished: {error}", file=sys.stderr)
         return 1

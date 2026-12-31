@@ -1,0 +1,16 @@
+#!/bin/sh
+# Look at a host through the rescue stick, without installing anything. The
+# reporter only reads; it writes nothing to the host, touches no service, and
+# is gone when you press Ctrl-C or pull the stick. It cannot run rescue
+# commands (no --rescue), so it can't make a sick host worse.
+#   peek            the stick is in this machine
+#   peek <host>     the stick is in <host>: the script is piped over ssh and
+#                   runs from memory there, never saved to its disk
+# More detail (processes, drives, logs) needs root: `peek` locally with sudo,
+# or a host where your ssh login can sudo.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+if [ $# -eq 0 ]; then
+    exec python3 "$here/necromancer.py"
+fi
+exec ssh -o BatchMode=yes "$1" python3 - < "$here/necromancer.py"

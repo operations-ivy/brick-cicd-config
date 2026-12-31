@@ -4,6 +4,6 @@ BindsTo=dev-%i.device
 After=dev-%i.device
 
 [Service]
-ExecStart=/usr/bin/python3 /usr/local/lib/necromancer/necromancer.py /dev/%I
+ExecStart=/usr/bin/python3 /usr/local/lib/necromancer/necromancer.py --rescue /dev/%I
 Restart=on-failure
 RestartSec=5
