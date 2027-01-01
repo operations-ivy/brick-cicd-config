@@ -1,0 +1,17 @@
+[Unit]
+Description=Journal other nodes' kernel messages (netconsole)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/netconsole/netconsole.py receive
+DynamicUser=yes
+ProtectHome=yes
+IPAddressDeny=any
+IPAddressAllow=10.77.0.0/24
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

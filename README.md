@@ -18,6 +18,7 @@ shows how that's going.
 | `brick9000` (systemd timer) | `brick-mirror`: offline copies of the brick repos | Material for rebuilding the cluster, kept outside it |
 | cluster (`jenkins` namespace, on brick2000) | Jenkins: maintenance jobs, later builds and tests in agent pods | Nothing it does needs to work while the cluster is down; keeps compiling off brick9000 |
 | `sprawl-control-1` (the control plane, systemd timer) | `control-plane-backup/`: the nightly encrypted backup of k3s' config, copied to sprawl-worker-3 | Has to work when the cluster doesn't, and the SD card is what it guards against |
+| Every k3s node (host) | `netconsole/`: its kernel's warnings and errors, journaled on another node | Has to work when k3s and the node's own disk don't |
 | `sprawl-worker-1`, `sprawl-worker-2`, `sprawl-worker-4` (hosts, k3s nodes in Pironman cases) | `pironman/`: the case LEDs in the theme's accents, in step on all three; pironman5 kept quiet | Case hardware, driven from the host like sprawl-worker-3's hub |
 | `bricktop` (host, a k3s worker) | `bricktop-hub`: the NZXT hub's fan curve, the HUE 2 strip's colour by the board's state, hub metrics | Cooling has to work when the cluster doesn't (boot, k3s down) |
 | `brick1982` (host) | 7" touchscreen: the neon panel (operations-ivy/brick-panel) or LCARS (operations-ivy/rpi_lcars); host tooling from here | Needs the screen; left the cluster 2026-10-14 to become a wall display |
@@ -1365,6 +1366,26 @@ Build and flash: `cd necromancer/firmware && pio run -t upload`. Wi-Fi comes
 from home-assistant's `esphome/secrets.yaml`. An update keeps the key and PIN;
 erasing the flash doesn't, so enrol it again. The `debug` build adds
 screenshots and pretend presses over USB: never leave it on the stick.
+
+## The nodes' kernel messages
+
+`netconsole/`: each k3s node's kernel sends its warnings and errors to another
+node over the wired segment, and that node journals them. A node that loses its
+boot drive can't record why (its journal is on that drive, and the cluster's
+logs may be too); this needs neither the drive nor Kubernetes. Every node sends
+to sprawl-worker-3, which sends its own to sprawl-control-1. Install or update it:
+
+```bash
+scp -r netconsole zaphod@<node>:/tmp/netconsole-install
+ssh zaphod@<node> 'sh /tmp/netconsole-install/install.sh; rm -rf /tmp/netconsole-install'
+```
+
+- **Read them** on the receiving node: `journalctl -u netconsole-receiver`.
+- **Test one** on the sending node: `echo '<4>netconsole test' | sudo tee /dev/kmsg`.
+- The sender looks up the receiver's MAC when it starts. After replacing the
+  receiving node's board, restart `netconsole-sender` on the others.
+- A hard hang or a dead network still leaves nothing.
+- A new node goes in `NODES` in `netconsole.py`, then reinstall on the receivers.
 
 ## Pironman nodes: the case LEDs and OLEDs
 

@@ -1,0 +1,17 @@
+[Unit]
+Description=Send kernel warnings and errors to another node (netconsole)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -I /usr/local/lib/netconsole/netconsole.py send
+ExecStop=/usr/sbin/modprobe -r netconsole
+# The receiver may boot after this node.
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
