@@ -15,11 +15,14 @@ The sea, from Prometheus every 30 s (`sea_state`):
   water fills the screens, crashes across all three, and drains.
 A new state starts on the next 12 s cycle, so the nodes switch together.
 
+Each screen also carries its node's number, a buoy on the sea, so the right
+case can be found even when its node has hung: the panel keeps its last frame.
+
 Against burn-in (brick2000's screen carries the ghost of pironman5's status
 page, 2026-12-12): the water is drawn in CRT scanlines, every other row
 dark, the edge solid so the shapes still read; the lit rows swap every hour;
 and a tide raises and lowers the sea 8 pixels over 20 minutes, so no row
-stays lit all day.
+stays lit all day. The number drifts from side to side and rides the tide.
 The state goes to /run/brick-sea/state for the LEDs, which follow the wave
 in their neon show (brick_neon_leds.py).
 
@@ -63,6 +66,17 @@ SCANLINES = int("01" * (H // 2), 2)  # the even rows (bit 0 the top)
 SCANLINE_SWAP_S = 3600.0
 TIDE_PX = 4.0  # up and down from the mean: 8 pixels in all
 TIDE_S = 1200.0
+
+# The numbers as strokes: x, y, width, height in a 24x34 box.
+DIGIT_W = 24
+DIGITS = {
+    1: ((9, 0, 7, 34), (3, 5, 6, 6), (2, 28, 21, 6)),
+    2: ((0, 0, 24, 6), (17, 0, 7, 20), (0, 14, 24, 6), (0, 14, 7, 20), (0, 28, 24, 6)),
+    4: ((0, 0, 7, 20), (0, 14, 24, 6), (15, 0, 7, 34)),
+}
+DIGIT_TOP = 7  # its top row at mean tide
+DIGIT_HALO = 2  # dark pixels round it, so it reads over the water
+DRIFT_S = 1200.0  # across the screen and back
 
 PROMETHEUS = "https://prometheus.brick.nozdormu.cloud"
 POLL_S = 30.0
@@ -185,6 +199,30 @@ def columns(t: float, state: str, case: int) -> list[int]:
             col &= ~_disc(x + 0.5, c + 1.25 * r, top + 1.55 * r, 0.85 * r)
         cols.append(scanlines(col & FULL, t))
     return cols
+
+
+def drift(t: float) -> int:
+    """The number's left column: across the screen and back, at a steady pace."""
+    there_and_back = abs(2 * (t % DRIFT_S) / DRIFT_S - 1)
+    margin = DIGIT_HALO
+    return margin + round(there_and_back * (W - DIGIT_W - 2 * margin))
+
+
+def numbered(cols: list[int], t: float, number: int) -> list[int]:
+    """The sea with the node's number over it, solid in a dark outline."""
+    left, top = drift(t), DIGIT_TOP - round(tide(t))
+    digit, halo = [0] * W, [0] * W
+    for x, y, width, height in DIGITS[number]:
+        for column in range(left + x, left + x + width):
+            digit[column] |= span(top + y, top + y + height)
+        for column in range(left + x - DIGIT_HALO, left + x + width + DIGIT_HALO):
+            halo[column] |= span(top + y - DIGIT_HALO, top + y + height + DIGIT_HALO)
+    return [(col & ~dark) | lit for col, dark, lit in zip(cols, halo, digit, strict=True)]
+
+
+def screen(t: float, state: str, case: int) -> list[int]:
+    """All of one case's screen: the sea, and the number its node's name ends in."""
+    return numbered(columns(t, state, case), t, int(CASES[case].rpartition("-")[2]))
 
 
 def surge(t: float, state: str, case: int) -> float:
@@ -343,7 +381,7 @@ def run(off: bool = False, demo: str | None = None) -> int:
         if state != shown:
             write_state(STATE_FILE, state)
             shown = state
-        oled.show(to_pages(columns(t, state, case)))
+        oled.show(to_pages(screen(t, state, case)))
         time.sleep(step - (time.time() % step))
 
 
@@ -362,7 +400,7 @@ def disable_pironman5_oled(path: Path) -> bool:
 
 def png(path: Path, t: float, state: str, scale: int = 3) -> None:
     """The three screens side by side, the gaps grey, as a PNG (stdlib only)."""
-    screens = [columns(t, state, case) for case in range(len(CASES))]
+    screens = [screen(t, state, case) for case in range(len(CASES))]
     rows = []
     for y in range(H):
         row = bytearray()

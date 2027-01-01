@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+from collections import Counter
 from contextlib import redirect_stderr
 from pathlib import Path
 
@@ -131,6 +132,32 @@ class BurnIn(unittest.TestCase):
             for col in sea.columns(T0 + k, "calm", 1)[::16]:
                 always &= col
         self.assertEqual(always, 0)
+
+
+class Number(unittest.TestCase):
+    def test_each_case_shows_its_nodes_number(self):
+        blank = [0] * sea.W
+        for case, number in enumerate((2, 4, 1)):
+            with self.subTest(number=number):
+                over_water = sea.screen(T0, "tsunami", case)
+                alone = sea.numbered(blank, T0, number)
+                self.assertTrue(any(alone))
+                self.assertTrue(all(col & digit == digit for col, digit in zip(over_water, alone, strict=True)))
+
+    def test_it_is_whole_wherever_it_drifts(self):
+        for number, strokes in sea.DIGITS.items():
+            pixels = {(x + i, y + j) for x, y, wide, tall in strokes for i in range(wide) for j in range(tall)}
+            for t in range(0, int(sea.DRIFT_S), 10):
+                with self.subTest(number=number, t=t):
+                    drawn = sea.numbered([0] * sea.W, t, number)
+                    self.assertEqual(sum(col.bit_count() for col in drawn), len(pixels))
+
+    def test_no_pixel_is_lit_by_it_for_long(self):
+        times = range(0, int(sea.DRIFT_S), 10)
+        lit = Counter((x, y) for t in times
+                      for x, col in enumerate(sea.numbered([0] * sea.W, t, 1))
+                      for y in range(sea.H) if col >> y & 1)
+        self.assertLess(max(lit.values()) / len(times), 0.3)
 
 
 class Bytes(unittest.TestCase):
