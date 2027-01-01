@@ -23,6 +23,7 @@ NODES = {
     "sprawl-worker-3": "10.77.0.23",
     "sprawl-worker-4": "10.77.0.25",
 }
+NAMES = {address: node for node, address in NODES.items()}
 RECEIVER, BACKUP = "sprawl-worker-3", "sprawl-control-1"
 SEND_PORT, RECEIVE_PORT = 6665, 6666
 CONSOLE_LEVEL = "5"  # warnings and worse: NVMe timeouts are warnings, and Pi OS's 3 hides them
@@ -55,12 +56,9 @@ def send(node: str) -> None:
 
 def journal_lines(payload: bytes, address: str) -> list[str]:
     """One message as lines under its sender's name; nothing from a stranger."""
-    names = {address: node for node, address in NODES.items()}
-    if address not in names:
+    if (node := NAMES.get(address)) is None:
         return []
-    return [
-        f"{names[address]} kernel: {line}" for line in payload.decode(errors="replace").splitlines() if line.strip()
-    ]
+    return [f"{node} kernel: {line}" for line in payload.decode(errors="replace").splitlines() if line.strip()]
 
 
 def receive(node: str) -> None:

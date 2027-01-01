@@ -9,7 +9,8 @@ import netconsole
 class Routing(unittest.TestCase):
     def test_no_node_sends_to_itself(self):
         for node in netconsole.NODES:
-            self.assertNotEqual(netconsole.receiver_of(node), node)
+            with self.subTest(node=node):
+                self.assertNotEqual(netconsole.receiver_of(node), node)
         self.assertEqual(netconsole.receiver_of(netconsole.RECEIVER), netconsole.BACKUP)
 
     def test_the_modules_parameter(self):
