@@ -18,7 +18,7 @@ shows how that's going.
 | `brick9000` (systemd timer) | `brick-mirror`: offline copies of the brick repos | Material for rebuilding the cluster, kept outside it |
 | cluster (`jenkins` namespace, on brick2000) | Jenkins: maintenance jobs, later builds and tests in agent pods | Nothing it does needs to work while the cluster is down; keeps compiling off brick9000 |
 | `sprawl-control-1` (the control plane, systemd timer) | `control-plane-backup/`: the nightly encrypted backup of k3s' config, copied to sprawl-worker-3 | Has to work when the cluster doesn't, and the SD card is what it guards against |
-| `brick2000`, `sprawl-worker-1`, `sprawl-worker-2` (hosts, k3s nodes in Pironman cases) | `pironman/`: the case LEDs in the theme's accents, in step on all three; pironman5 kept quiet | Case hardware, driven from the host like sprawl-worker-3's hub |
+| `sprawl-worker-1`, `sprawl-worker-2`, `sprawl-worker-4` (hosts, k3s nodes in Pironman cases) | `pironman/`: the case LEDs in the theme's accents, in step on all three; pironman5 kept quiet | Case hardware, driven from the host like sprawl-worker-3's hub |
 | `bricktop` (host, a k3s worker) | `bricktop-hub`: the NZXT hub's fan curve, the HUE 2 strip's colour by the board's state, hub metrics | Cooling has to work when the cluster doesn't (boot, k3s down) |
 | `brick1982` (host) | 7" touchscreen: the neon panel (operations-ivy/brick-panel) or LCARS (operations-ivy/rpi_lcars); host tooling from here | Needs the screen; left the cluster 2026-10-14 to become a wall display |
 | Any Pi on a PiSugar battery (torgo; brick69 has wigle-sync's own) | `pisugar/`: the battery's readings as metrics, node-exporter on localhost and vmagent shipping them to the cluster's Prometheus, queued on disk while away | The battery is on the Pi's I2C bus, and a Pi on a battery leaves Wi-Fi |
@@ -192,7 +192,7 @@ password on each host; safe to run again, and after any change to the gate):
 
 ```bash
 ssh-keygen -y -f ~/.config/brick-jenkins/secrets/ssh_key | sed 's/$/ jenkins@brick/' >/tmp/jenkins.pub
-jenkins/gate/install /tmp/jenkins.pub sprawl-control-1 sprawl-worker-2 brick2000 sprawl-worker-1 brick9000 brick1982 torgo
+jenkins/gate/install /tmp/jenkins.pub sprawl-control-1 sprawl-worker-1 sprawl-worker-2 sprawl-worker-4 brick9000 brick1982 torgo
 ```
 
 torgo also needs esptool for `flash-bubble`, in a venv in zaphod's home:
@@ -1368,7 +1368,8 @@ screenshots and pretend presses over USB: never leave it on the stick.
 
 ## Pironman nodes: the case LEDs and OLEDs
 
-brick2000, sprawl-worker-1 and sprawl-worker-2 sit in SunFounder Pironman cases, whose
+sprawl-worker-1, sprawl-worker-2 and sprawl-worker-4 (in brick2000's place since
+2027-01-01) sit in SunFounder Pironman cases, whose
 `pironman5` service runs the fans, the OLED and four RGB LEDs. `pironman/`
 takes over the LEDs and the OLED and leaves the rest to it. Install or update it on a node
 from a copy of the directory, after pironman5 (sudo is passwordless there):
@@ -1388,7 +1389,7 @@ ssh zaphod@<node> 'sh /tmp/pironman-install/install.sh; rm -rf /tmp/pironman-ins
   talking to each other. sprawl-worker-3's HUE 2 strip runs the same show (see
   "sprawl-worker-3"). About 1.5% of a core. Stopping it blanks the LEDs.
 - **`brick-sea.service`** runs `brick_sea.py` (standard library only): the
-  three OLEDs are windows onto one sea, left to right sprawl-worker-2, brick2000,
+  three OLEDs are windows onto one sea, left to right sprawl-worker-2, sprawl-worker-4,
   sprawl-worker-1, and a wave rolls across them every 12 s, its size the
   cluster's health from Prometheus every 30 s. **Calm:** nothing firing, a
   low swell. **Big:** a warning alert, a tall wave with a curling lip.

@@ -184,9 +184,9 @@ class Install(unittest.TestCase):
         self.assertFalse(sea.disable_pironman5_oled(path))
 
     def test_each_case_knows_its_place(self):
-        self.assertEqual([sea.which_case(host) for host in ("sprawl-worker-2", "brick2000.lan", "sprawl-worker-1")], [0, 1, 2])
+        self.assertEqual([sea.which_case(host) for host in ("sprawl-worker-2", "sprawl-worker-4.lan", "sprawl-worker-1")], [0, 1, 2])
         with self.assertRaises(ValueError):
-            sea.which_case("bricktop")
+            sea.which_case("brick2000")
 
     def test_unknown_arguments_are_exit_2(self):
         err = io.StringIO()

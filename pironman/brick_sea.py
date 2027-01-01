@@ -1,6 +1,6 @@
 """An ocean across the three Pironman cases' OLEDs, its waves the cluster's health.
 
-The cases stand left to right sprawl-worker-2, brick2000, sprawl-worker-1 (homelab-context
+The cases stand left to right sprawl-worker-2, sprawl-worker-4, sprawl-worker-1 (homelab-context
 docs/hosts.md), and each OLED is a 128x64 window onto one sea that runs
 across all three: a wave rolls in on sprawl-worker-2 and out past sprawl-worker-1. Like
 the LEDs (brick_neon_leds.py), every frame is a function of the wall clock
@@ -54,7 +54,7 @@ from pathlib import Path
 
 W, H = 128, 64
 GAP = 64  # virtual pixels between two cases' screens, so the wave keeps its speed through the gap
-CASES = ("sprawl-worker-2", "brick2000", "sprawl-worker-1")  # left to right as you face them
+CASES = ("sprawl-worker-2", "sprawl-worker-4", "sprawl-worker-1")  # left to right as you face them
 SPAN = len(CASES) * W + (len(CASES) - 1) * GAP
 CYCLE_S = 12.0
 FPS = 20

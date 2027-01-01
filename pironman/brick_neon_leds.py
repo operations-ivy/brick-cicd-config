@@ -1,7 +1,7 @@
 """The Pironman case LEDs in the Retro CRT accents, in step on every node.
 
 Every frame is a pure function of the wall clock, and the nodes are
-NTP-synced, so brick2000, sprawl-worker-1 and sprawl-worker-2 show the same frame at the
+NTP-synced, so sprawl-worker-1, -2 and -4 show the same frame at the
 same moment without talking to each other; bricktop's HUE 2 strip runs the
 same show through bricktop-hub (`frame(t, count)` for its 10 LEDs).
 On the cases the show also rides the sea on their OLEDs (brick_sea.py): as
@@ -60,7 +60,7 @@ SWEEP_S = 0.8
 STATE_EVERY_S = 1.0  # how often the run loop reads the sea's state
 USAGE = "usage: brick_neon_leds.py [--off | --idle-pironman5 CONFIG]"
 
-Color = tuple[float, float, float]  # brick2000 runs pironman5 on Python 3.11
+Color = tuple[float, float, float]
 
 
 def mix(a: Color, b: Color, f: float) -> Color:
