@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+from collections import Counter
 from contextlib import redirect_stderr
 from pathlib import Path
 
@@ -141,23 +142,22 @@ class Number(unittest.TestCase):
                 over_water = sea.screen(T0, "tsunami", case)
                 alone = sea.numbered(blank, T0, number)
                 self.assertTrue(any(alone))
-                self.assertTrue(all(col & digit == digit for col, digit in zip(over_water, alone)))
+                self.assertTrue(all(col & digit == digit for col, digit in zip(over_water, alone, strict=True)))
 
     def test_it_is_whole_wherever_it_drifts(self):
         for number, strokes in sea.DIGITS.items():
-            pixels = {(x + i, y + j) for x, y, w, h in strokes for i in range(w) for j in range(h)}
+            pixels = {(x + i, y + j) for x, y, wide, tall in strokes for i in range(wide) for j in range(tall)}
             for t in range(0, int(sea.DRIFT_S), 10):
-                drawn = sea.numbered([0] * sea.W, t, number)
-                self.assertEqual(sum(col.bit_count() for col in drawn), len(pixels))
+                with self.subTest(number=number, t=t):
+                    drawn = sea.numbered([0] * sea.W, t, number)
+                    self.assertEqual(sum(col.bit_count() for col in drawn), len(pixels))
 
     def test_no_pixel_is_lit_by_it_for_long(self):
-        lit = [[0] * sea.H for _ in range(sea.W)]
         times = range(0, int(sea.DRIFT_S), 10)
-        for t in times:
-            for x, col in enumerate(sea.numbered([0] * sea.W, t, 1)):
-                for y in range(sea.H):
-                    lit[x][y] += col >> y & 1
-        self.assertLess(max(max(column) for column in lit) / len(times), 0.3)
+        lit = Counter((x, y) for t in times
+                      for x, col in enumerate(sea.numbered([0] * sea.W, t, 1))
+                      for y in range(sea.H) if col >> y & 1)
+        self.assertLess(max(lit.values()) / len(times), 0.3)
 
 
 class Bytes(unittest.TestCase):
