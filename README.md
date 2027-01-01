@@ -1410,7 +1410,10 @@ ssh zaphod@<node> 'sh /tmp/pironman-install/install.sh; rm -rf /tmp/pironman-ins
   hourly, and a tide moves the sea 8 pixels over 20 minutes, so no row
   stays lit. `brick_sea.py --demo big` (with the unit stopped) shows one sea whatever
   the cluster; `--preview out.png tsunami` draws the three screens to a
-  file. The case button no longer pages the OLED.
+  file. The case button no longer pages the OLED. Each screen also shows its
+  node's number (1, 2 or 4) over the sea, to find the right case: a hung node
+  with power keeps its last frame. It drifts across and back every 20 minutes
+  and rides the tide, against burn-in.
 - **pironman5's OLED is off:** `oled_enable` false in its `config.json`.
   `install.sh` leaves it on, and skips brick-sea, on a pironman5 without
   `pm_auto/addons/oled` (1.1.x): that one blanks a disabled OLED every
