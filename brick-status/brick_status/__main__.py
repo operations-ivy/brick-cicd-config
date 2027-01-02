@@ -204,6 +204,9 @@ def main() -> None:
     side_button = side.SideButton(board, settings.long_wake_seconds, settings.side_long_seconds,
                                   changed=wake.set)
 
+    def movies_open() -> bool:
+        return os.path.exists(settings.movies_flag)
+
     def on_release(code: int) -> None:
         if code == KEY_WAKE:
             side_button.release()
@@ -211,7 +214,7 @@ def main() -> None:
     def on_key(code: int) -> None:
         now = time.time()
         bm.BUTTONS.inc(button=button_name(code))
-        if code != KEY_WAKE and os.path.exists(settings.movies_flag):
+        if code != KEY_WAKE and movies_open():
             return  # the movie player is open: the keys are its own (SIDE closes it, then sleeps)
         if code == KEY_COIN:
             if board.mode(now) != QUIET and not os.path.exists(settings.retro_flag):
@@ -261,7 +264,7 @@ def main() -> None:
 
     threading.Thread(target=poll, args=(settings, status, wake), daemon=True).start()
     threading.Thread(target=watch_buttons,
-                     args=(settings.input_device_name, on_key, on_release),
+                     args=(settings.input_device_name, on_key, on_release, movies_open),
                      daemon=True).start()
     threading.Thread(target=side_button.run, daemon=True).start()
     threading.Thread(target=camera_watch.run, daemon=True).start()
@@ -275,7 +278,7 @@ def main() -> None:
         wake.wait(timeout=1.0)
         wake.clear()
         now = time.time()
-        if os.path.exists(settings.retro_flag) or os.path.exists(settings.movies_flag):  # something is open over the board
+        if os.path.exists(settings.retro_flag) or movies_open():  # something is open over the board
             board.keep_awake(now, 60)
         mode = board.mode(now)
         bm.one_hot(bm.MODE, "mode", mode, ("idle", "active", "quiet"))
