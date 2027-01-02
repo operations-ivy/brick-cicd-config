@@ -1452,6 +1452,34 @@ ssh zaphod@<node> 'sh /tmp/pironman-install/install.sh; rm -rf /tmp/pironman-ins
   `brick_sea.py`; `tests/` checks the colors keep the theme's hues and the
   waves grow with the trouble.
 
+## flatline-1's case: the heart monitor
+
+flatline-1 (brick2000 until 2027-01-01) is a Batocera emulator in a plain
+Pironman 5, off the cluster. `sh pironman/install-flatline.sh` installs its
+case program from the laptop, as the Batocera service `flatline_case`
+(`batocera-services`, or System settings > Services), everything under
+`/userdata/system/flatline-case`; the first time, it turns on I2C and SPI in
+`config.txt`, which waits for a restart. Batocera's own Pironman support
+(`system.power.switch=PIRONMAN5`) stays off: both would drive the same
+screen, LEDs and fans.
+
+- **The OLED is a heart monitor** (`flatline_case.py`): a resting pulse in
+  the menu; in a game, its title scrolls past in letters as tall as the
+  screen, again every 3 minutes, and the pulse follows the CPU's load (50 to
+  130 bpm); after 15 minutes in the menu it flatlines. Batocera's game hook
+  (`/userdata/system/scripts/flatline-case-game.sh`) says which game runs.
+- **Against the burned-in ghost** of pironman5's old status page: worn pixels
+  glow dimmer, which shows wherever an area is lit, so over 90% of the screen
+  stays dark under one bold trace or large moving letters, and the trace
+  drifts 14 pixels over 25 minutes so that no row wears again.
+- **The LEDs** are the cases' neon show (`brick_neon_leds.py`), low, flashing
+  with each beat.
+- **The two case fans** (GPIO 6, their light GPIO 5) run over 60 °C and stop
+  under 50 °C; the cooler's own fan stays the kernel's.
+- `flatline_case.py --preview out.png 40 "Doom.zip"` draws the screen to a
+  file. The log is `/var/log/flatline-case.log`. `TerminusTTF-Bold.ttf` is the
+  theme's font (Terminus TTF 4.49.3, SIL OFL 1.1).
+
 ## Metrics
 
 Everything here that can be measured is, for Prometheus (scrape jobs in
