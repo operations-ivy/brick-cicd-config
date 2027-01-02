@@ -39,11 +39,11 @@ class Film:
         """Draw the film's newest frame, if there is one."""
         if not self.context.update() or not self.path:
             return False
-        size = self.player.dwidth, self.player.dheight
-        if None in size:
+        width, height = self.player.dwidth, self.player.dheight
+        if width is None or height is None:
             return False
-        self.texture.resize(size)
-        self.context.render(opengl_fbo={"w": size[0], "h": size[1], "fbo": self.texture.target}, flip_y=False, block_for_target_time=False)
+        self.texture.resize((width, height))
+        self.context.render(opengl_fbo={"w": width, "h": height, "fbo": self.texture.target}, flip_y=False, block_for_target_time=False)
         self.ready = True
         return True
 

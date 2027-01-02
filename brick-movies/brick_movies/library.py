@@ -14,6 +14,9 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+import structlog
+
+log = structlog.get_logger("brick-movies")
 DONE = 0.95  # watched this far, it starts from the top again
 STARTED = 20  # seconds; less than this isn't worth resuming
 SUFFIX = re.compile(r"\s*\((?:19|20)\d\d\)$")  # "Akira (1988)"
@@ -35,15 +38,19 @@ class Title:
         return bool(self.episodes)
 
     @property
+    def current(self) -> Title:
+        """What opening this title plays: itself, or a show's next episode."""
+        return self.episodes[self.next_episode] if self.is_show else self
+
+    @property
     def picture(self) -> str:
-        """The path whose still stands for this title: a show's is the episode it would open at."""
-        return self.episodes[self.next_episode].path if self.is_show else self.path
+        """The path whose still stands for this title."""
+        return self.current.path
 
     @property
     def next_episode(self) -> int:
         """The episode watched last, else the first."""
-        latest = max(range(len(self.episodes)), key=lambda number: self.episodes[number].when)
-        return latest if self.episodes[latest].when else 0
+        return max(range(len(self.episodes)), key=lambda number: self.episodes[number].when)
 
 
 def write_json(path: Path, data: object) -> None:
@@ -56,7 +63,10 @@ def write_json(path: Path, data: object) -> None:
 def read_json(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:  # nothing saved yet
+        return {}
+    except (OSError, ValueError) as error:
+        log.warning("can't read it; starting empty", file=str(path), error=str(error))
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -81,8 +91,8 @@ def titles(paths: Iterable[str], lengths: dict[str, float], positions: dict[str,
         where = PurePosixPath(path)
         parts = where.parts
         known = positions.get(path, {})
-        title = Title(SUFFIX.sub("", where.stem), path, lengths.get(path) or known.get("seconds", 0),
-                      known.get("at", 0), known.get("when", 0))
+        title = Title(SUFFIX.sub("", where.stem), path, seconds=lengths.get(path) or known.get("seconds", 0),
+                      at=known.get("at", 0), when=known.get("when", 0))
         if len(parts) == 3 and parts[1] == "movies":
             films.append(title)
         elif len(parts) >= 4 and parts[1] == "tv":

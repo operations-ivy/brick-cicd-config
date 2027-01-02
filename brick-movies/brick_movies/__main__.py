@@ -16,7 +16,7 @@ from . import logs
 from .library import Library
 
 log = structlog.get_logger("brick-movies")
-RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
 
 
 def env(name: str, default: str | Path) -> Path:
@@ -38,7 +38,8 @@ def main() -> None:
         if not paths:
             log.warning("no films on the share; keeping the old list", share=str(root))
         games = env("GAMES_FLAG", RUNTIME / "brick-retro.playing")
-        log.info("prepared", **prepare(library, root, paths, lambda: flag.exists() or games.exists()))
+        counts = prepare(library, root, paths, lambda: flag.exists() or games.exists())
+        log.info("prepared", **counts)
         return
     from .app import App
 

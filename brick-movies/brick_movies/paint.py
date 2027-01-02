@@ -59,9 +59,7 @@ def wrapped(text: str, size: int, width: int, lines: int) -> list[str]:
     rows = [""]
     for word in text.split():
         longer = f"{rows[-1]} {word}".strip()
-        if font(size).getlength(longer) <= width or not rows[-1]:
-            rows[-1] = longer
-        elif len(rows) < lines:
+        if rows[-1] and len(rows) < lines and font(size).getlength(longer) > width:
             rows.append(word)
         else:
             rows[-1] = longer  # the last line takes the rest and is cut
@@ -168,8 +166,12 @@ def about(title: Title) -> Image.Image:
     for line in lines:
         draw.text((0, top), line, font=font(66), fill=WHITE, stroke_width=3, stroke_fill=VOID)
         top += 58
-    facts = (f"{len(title.episodes)} episodes" if title.is_show
-             else f"Resumes at {clock(title.at)}" if title.at else length(title.seconds) if title.seconds else "")
+    if title.is_show:
+        facts = f"{len(title.episodes)} episodes"
+    elif title.at:
+        facts = f"Resumes at {clock(title.at)}"
+    else:
+        facts = length(title.seconds) if title.seconds else ""
     draw.text((2, top + 8), facts, font=font(33), fill=TEXT, stroke_width=2, stroke_fill=VOID)
     if bar:
         segments(draw, (0, 244, 560, 13), title.at / title.seconds, 20, AMBER)
@@ -199,12 +201,15 @@ def message(text: str) -> Image.Image:
     return image
 
 
+def darkness(column: int, row: int) -> int:
+    """How dark the shade is here (0-255): behind the list on the left, and toward the bottom."""
+    side = 0.9 if column < 40 else max(0.1, 0.9 - (column - 40) / 20 * 0.8)
+    low = min(0.94, max(0.0, (row / 71 - 0.58) / 0.28 * 0.94))
+    return int(255 * (1 - (1 - side) * (1 - low)))
+
+
 def shade() -> Image.Image:
     """The dark behind the list and the title, small: the graphics chip stretches it smoothly."""
     image = Image.new("RGBA", (96, 72))
-    for column in range(96):
-        for row in range(72):
-            side = 0.9 if column < 40 else max(0.1, 0.9 - (column - 40) / 20 * 0.8)
-            low = min(0.94, max(0.0, (row / 71 - 0.58) / 0.28 * 0.94))
-            image.putpixel((column, row), (*VOID, int(255 * (1 - (1 - side) * (1 - low)))))
+    image.putdata([(*VOID, darkness(column, row)) for row in range(72) for column in range(96)])
     return image

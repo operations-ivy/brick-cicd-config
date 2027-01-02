@@ -216,7 +216,10 @@ def main() -> None:
         if code == KEY_COIN:
             if board.mode(now) != QUIET and not os.path.exists(settings.retro_flag):
                 board.wake(now)
-                log.info("movies", did="opened" if host.start_unit(settings.movies_unit) else "could not open")
+                if host.start_unit(settings.movies_unit):
+                    log.info("movies", did="asked to open")
+                else:
+                    log.warning("movies", did="could not open", unit=settings.movies_unit)
                 wake.set()
             return
         if code == KEY_PARTY:

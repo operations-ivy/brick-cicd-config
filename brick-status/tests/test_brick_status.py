@@ -1837,7 +1837,7 @@ def timer(unit, next_s, enabled=None, running=False):
 
 
 class MoviesTest(unittest.TestCase):
-    def test_coin_starts_the_player_without_waiting_for_it(self):
+    def test_start_unit_does_not_wait_for_the_player(self):
         with mock.patch.object(host.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
             self.assertTrue(host.start_unit(Settings().movies_unit))
         self.assertEqual(run.call_args.args[0], ["systemctl", "--user", "--no-block", "start", "brick-movies.service"])
@@ -1847,7 +1847,7 @@ class MoviesTest(unittest.TestCase):
             self.assertFalse(host.start_unit("brick-movies.service"))
 
     def test_the_flag_is_the_one_the_unit_removes(self):
-        unit = (Path(__file__).resolve().parents[2] / "brick9000/brick-movies.service").read_text()
+        unit = (BRICK9000 / "brick-movies.service").read_text()
         self.assertIn("%t/" + Path(Settings().movies_flag).name, unit)
 
 

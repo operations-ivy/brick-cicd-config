@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from pathlib import Path
 
 import pygame
@@ -19,19 +20,18 @@ from PIL import Image
 from . import paint
 from .film import Film
 from .library import Library, Title
-from .menu import SKIP, Do, Key, Menu
+from .menu import SKIP, Do, Key, Menu, Presses
 from .screen import Screen, Texture, placed
 
 log = structlog.get_logger("brick-movies")
 KEYS = {pygame.K_UP: Key.UP, pygame.K_DOWN: Key.DOWN, pygame.K_LEFT: Key.LEFT, pygame.K_RIGHT: Key.RIGHT,
         pygame.K_RETURN: Key.ENTER, pygame.K_i: Key.BACK}  # COIN sends i
 SIDE = pygame.K_ESCAPE
-BOUNCE = {Key.ENTER: 0.15, Key.BACK: 0.15}  # the buttons send phantom presses 16-120 ms after a release
-STICK_BOUNCE = 0.04
 SETTLED = 0.25  # seconds on a title before its film starts opening
 FADE, SLIDE, BAR = 0.12, 0.35, 0.18
 BAR_STAYS = 2.6
 SAVE_EVERY = 20
+OPEN_TIMEOUT, TROUBLE_STAYS = 12, 5
 WIDEST = 900  # pixels; the stills are 480p
 WAKE = pygame.USEREVENT + 1
 
@@ -60,12 +60,14 @@ class Stills:
 
     def __init__(self, library: Library, keep: int = 24):
         self.library, self.keep = library, keep
-        self.textures: OrderedDict[tuple, Texture] = OrderedDict()
+        self.textures: OrderedDict[tuple[Path, int], Texture] = OrderedDict()
 
     def get(self, title: Title) -> Texture | None:
         path = title.picture
-        film = title.episodes[title.next_episode] if title.is_show else title
-        for file in ((self.library.left_still(path), self.library.still(path)) if film.at else (self.library.still(path),)):
+        files = [self.library.still(path)]
+        if title.current.at:
+            files.insert(0, self.library.left_still(path))
+        for file in files:
             try:
                 key = (file, file.stat().st_mtime_ns)
             except OSError:
@@ -94,13 +96,14 @@ class App:
         self.pieces = {name: Texture() for name in ("list", "header", "footer", "about", "bar", "message")}
         self.pieces["shade"] = Texture().show(paint.shade())
         self.said: dict[str, object] = {}
+        self.minute = ""  # the clock as drawn
         now = time.monotonic()
         self.list_out, self.bar_out, self.fade = Motion(0, SLIDE), Motion(0, BAR), Motion(1, FADE)
         self.picture: Texture | None = None
         self.before: Texture | None = None
         self.picked_at, self.bar_until, self.saved_at = now, 0.0, now
         self.state, self.trouble, self.trouble_until = "", "", 0.0
-        self.released: dict[Key, float] = {}
+        self.presses = Presses()
         self.waiting = False  # play was pressed before the film was ready
         self.pressed_at = 0.0
         self.running = self.dirty = True
@@ -124,7 +127,7 @@ class App:
         title = self.menu.title
         if not title or self.film.path or now - self.picked_at < SETTLED or self.trouble_until > now:
             return
-        film = title.episodes[title.next_episode] if title.is_show else title
+        film = title.current
         self.film.open(self.root, film.path, film.at)
         for step in (1, -1, 2):
             self.stills.get(self.menu.items[(self.menu.pick + step) % len(self.menu.items)])
@@ -179,9 +182,9 @@ class App:
             try:
                 self.film.player.screenshot_to_file(str(left), includes="video")
             except Exception:  # the picture is a nicety: the position matters
-                log.warning("no picture of where it was left", film=title.path)
+                log.warning("no picture of where it was left", film=title.path, exc_info=True)
             self.library.save(title, 0 if self.film.over else self.film.at, self.film.seconds)
-            log.info("stopped", film=title.path, at=round(title.at))
+            log.info("stopped", film=title.path, at=round(title.at), took_ms=round((time.monotonic() - now) * 1000))
         self.waiting = False
         self.menu.playing = None
         self.film.close()
@@ -193,7 +196,7 @@ class App:
         self.menu.playing, self.waiting = None, False
         self.film.close()
         self.list_out.to(0, now)
-        self.trouble, self.trouble_until = "Can't open this film: is sprawl-worker-3 on?", now + 5
+        self.trouble, self.trouble_until = "Can't open this film: is sprawl-worker-3 on?", now + TROUBLE_STAYS
         log.warning("film did not open", film=self.menu.title.path)
 
     def events(self, now: float) -> None:
@@ -203,14 +206,14 @@ class App:
                 self.running = False
             elif event.type in (pygame.KEYDOWN, pygame.KEYUP) and (key := KEYS.get(event.key)):
                 if event.type == pygame.KEYUP:
-                    self.released[key] = now
-                elif now - self.released.get(key, 0) >= BOUNCE.get(key, STICK_BOUNCE):
+                    self.presses.up(key, now)
+                elif self.presses.down(key, now):
                     self.press(key, now)
             elif event.type in (pygame.WINDOWEXPOSED, pygame.WINDOWFOCUSGAINED):
                 self.dirty = True
 
     # ------------------------------------------------------------ drawing
-    def say(self, name: str, what: object, make) -> None:
+    def say(self, name: str, what: object, make: Callable[[], Image.Image]) -> None:
         """Repaint a piece only when it says something else."""
         if self.said.get(name) != what:
             self.said[name] = what
@@ -220,9 +223,10 @@ class App:
         menu, out, bar = self.menu, self.list_out.at(now), self.bar_out.at(now)
         title = menu.playing or menu.title
         if out < 1:
-            row = [(item.name, item.at) for item in (menu.items[number] for number in menu.window(paint.ROWS))]
-            self.say("list", (menu.slot, menu.pick, tuple(row), paint.tab(menu)), lambda: paint.listing(menu))
-            self.say("header", (menu.on_shows, time.strftime("%H:%M")), lambda: paint.header(menu.on_shows, time.strftime("%H:%M")))
+            rows = tuple((menu.items[number].name, menu.items[number].at) for number in menu.window(paint.ROWS))
+            self.say("list", (menu.slot, menu.pick, rows, paint.tab(menu)), lambda: paint.listing(menu))
+            self.minute = time.strftime("%H:%M")
+            self.say("header", (menu.on_shows, self.minute), lambda: paint.header(menu.on_shows, self.minute))
             self.say("footer", (menu.slot, bool(title and title.at), bool(title and title.is_show)), lambda: paint.footer(menu))
             if title:
                 self.say("about", (title.name, title.at, title.seconds), lambda: paint.about(title))
@@ -262,7 +266,7 @@ class App:
         fresh = self.film.draw()
         if self.waiting and self.film.ready:
             self.begin(now)
-        elif self.waiting and now - self.pressed_at > 12:
+        elif self.waiting and now - self.pressed_at > OPEN_TIMEOUT:
             self.failed(now)
         if self.menu.playing and not self.waiting:
             if self.film.over:
@@ -274,7 +278,7 @@ class App:
                 self.bar_out.to(0, now)
                 self.state = "" if self.bar_out.at(now) == 0 else self.state
         moving = any(motion.moving(now) for motion in (self.list_out, self.bar_out, self.fade))
-        minute = self.said.get("header", (0, ""))[1] != time.strftime("%H:%M") and not self.menu.playing
+        minute = self.minute != time.strftime("%H:%M") and not self.menu.playing
         if self.dirty or moving or minute or (fresh and self.menu.playing) or self.was_moving:
             self.draw(time.monotonic())
             self.dirty = self.trouble_until > now

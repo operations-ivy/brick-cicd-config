@@ -1,14 +1,17 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from brick_movies.library import Library, Title, episode_name, titles, write_json
-from brick_movies.menu import Do, Key, Menu
+from brick_movies.menu import Do, Key, Menu, Presses
 from brick_movies.prepare import find, prepare
 
 try:
     from brick_movies import paint
-except ImportError:  # no Pillow (Jenkins' test pod)
+except ModuleNotFoundError as error:  # no Pillow (Jenkins' test pod)
+    if error.name != "PIL":
+        raise
     paint = None
 
 AKIRA, BIRTH = "480p/movies/Akira (1988).mp4", "480p/movies/Birth.mp4"
@@ -49,15 +52,20 @@ class LibraryTest(unittest.TestCase):
         self.library = Library(Path(folder.name), now=lambda: 100)
         write_json(self.library.index_file, {AKIRA: 1000, BIRTH: 0})
 
+    def first_film(self) -> Title:
+        films, _ = self.library.load()
+        return films[0]
+
     def test_position_kept(self):
-        self.library.save(self.library.load()[0][0], 300, 1000)
-        film = self.library.load()[0][0]
+        self.library.save(self.first_film(), 300, 1000)
+        film = self.first_film()
         self.assertEqual((film.path, film.at, film.when), (AKIRA, 300, 100))
 
     def test_finished_or_barely_started_starts_over(self):
         for at in (5, 960):
-            self.library.save(self.library.load()[0][0], at, 1000)
-            self.assertEqual(self.library.load()[0][0].at, 0)
+            with self.subTest(at=at):
+                self.library.save(self.first_film(), at, 1000)
+                self.assertEqual(self.first_film().at, 0)
 
     def test_broken_files_are_an_empty_list(self):
         self.library.index_file.write_text("{not json")
@@ -88,6 +96,10 @@ class FindTest(unittest.TestCase):
                 (Path(folder) / path).touch()
             self.assertEqual(find(Path(folder)), [AKIRA, ROBOTECH[0]])
 
+    def test_a_share_that_went_away_is_no_films(self):
+        with mock.patch.object(Path, "rglob", side_effect=OSError("stale")):
+            self.assertEqual(find(Path("/films")), [])
+
     def test_no_share_is_no_films(self):
         self.assertEqual(find(Path("/nonexistent")), [])
 
@@ -114,6 +126,19 @@ class PaintTest(unittest.TestCase):
         cut = paint.fitted("The Silent Service (Chinmoku no Kantai)", 33, 200)
         self.assertTrue(cut.endswith("..."))
         self.assertLessEqual(paint.font(33).getlength(cut), 200)
+
+
+class PressesTest(unittest.TestCase):
+    def test_a_held_button_counts_once_but_a_held_stick_scrolls(self):
+        presses = Presses()
+        self.assertEqual([presses.down(Key.BACK, now) for now in (1, 1.4, 1.5)], [True, False, False])
+        self.assertEqual([presses.down(Key.DOWN, now) for now in (1, 1.4, 1.5)], [True, True, True])
+
+    def test_phantom_press_after_a_release(self):
+        presses = Presses()
+        presses.down(Key.ENTER, 1)
+        presses.up(Key.ENTER, 1.1)
+        self.assertEqual([presses.down(Key.ENTER, now) for now in (1.2, 1.3)], [False, True])
 
 
 class MenuTest(unittest.TestCase):

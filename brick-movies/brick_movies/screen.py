@@ -107,6 +107,8 @@ class Screen:
         gl.glAttachShader(self.program, compiled(gl.GL_FRAGMENT_SHADER, FRAGMENT))
         gl.glBindAttribLocation(self.program, 0, "corner")
         gl.glLinkProgram(self.program)
+        if not gl.glGetProgramiv(self.program, gl.GL_LINK_STATUS):
+            raise RuntimeError(gl.glGetProgramInfoLog(self.program))
         self.spots = {name: gl.glGetUniformLocation(self.program, name)
                       for name in ("box", "screen", "flip", "strength", "scanlines")}
         self.corners = (ctypes.c_float * 8)(0, 0, 1, 0, 0, 1, 1, 1)

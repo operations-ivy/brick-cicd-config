@@ -8,6 +8,7 @@ stops while a film or a game is open and carries on next time.
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -24,7 +25,11 @@ STILL_AT = "20%"  # past the titles, before the plot's surprises
 
 def find(root: Path) -> list[str]:
     """Every 480p film and episode on the share (a Pi 4 decodes those with ease); none if it can't be read."""
-    return [film.relative_to(root).as_posix() for folder in ("480p/movies", "480p/tv") for film in (root / folder).rglob("*.mp4")]
+    try:
+        return [film.relative_to(root).as_posix() for folder in ("480p/movies", "480p/tv") for film in (root / folder).rglob("*.mp4")]
+    except OSError as error:  # the share went away
+        log.warning("can't list the films", error=str(error))
+        return []
 
 
 def still(film: Path, target: Path) -> float:
@@ -37,14 +42,16 @@ def still(film: Path, target: Path) -> float:
                  "--vf=scale=iw*sar:ih,setsar=1", "--term-playing-msg=LENGTH=${=duration}", str(film)],
                 capture_output=True, text=True, timeout=60)
         except subprocess.TimeoutExpired:
+            log.warning("mpv took too long", film=str(film))
             return 0
         frames = list(Path(folder).glob("*.jpg"))
         length = LENGTH.search(done.stdout)
         if not frames or not length:
+            log.warning("mpv gave no picture", film=str(film), code=done.returncode, error=done.stderr[-300:])
             return 0
         target.parent.mkdir(parents=True, exist_ok=True)
         partial = target.with_name(target.name + ".tmp")
-        partial.write_bytes(frames[0].read_bytes())
+        shutil.copyfile(frames[0], partial)
         partial.replace(target)
         return float(length[1])
 
