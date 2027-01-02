@@ -43,8 +43,8 @@ KEY_CHECK_SIDE = 28
 # The cabinet's front-right button (1UP, KEY_O): twenty seconds of light show on
 # the buttons and the screen (party.py, #152). Checked on the hardware.
 KEY_PARTY = 24
-# The cabinet's front-left button (COIN, KEY_I): free since the office lamp
-# became brick1982's (2026-12-04); any press is input, nothing more.
+# The cabinet's front-left button (COIN, KEY_I): the movie player (brick-movies),
+# and back to the board from it.
 KEY_COIN = 23
 
 
@@ -118,6 +118,9 @@ class Settings:
     button_slots: list[int] = field(default_factory=lambda: [2, 1, 0, 3, 4, 5])
     # brick-retro keeps this file while RetroArch is open: the screen stays on.
     retro_flag: str = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "brick-retro.playing")
+    # brick-movies keeps this one while it's open: the keys are the player's.
+    movies_flag: str = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "brick-movies.playing")
+    movies_unit: str = "brick-movies.service"
     input_device_name: str = "gpio_keys"
     wlopm: str = "wlopm"
     # The volume page: wpctl, and the loudest its 100% goes as a fraction of the
@@ -161,6 +164,7 @@ class Settings:
         s.active_seconds = float(env("BRICK_STATUS_ACTIVE_SECONDS", s.active_seconds))
         s.input_device_name = env("BRICK_STATUS_INPUT_DEVICE", s.input_device_name)
         s.retro_flag = env("BRICK_STATUS_RETRO_FLAG", s.retro_flag)
+        s.movies_flag = env("BRICK_STATUS_MOVIES_FLAG", s.movies_flag)
         s.wlopm = env("BRICK_STATUS_WLOPM", s.wlopm)
         s.wpctl = env("BRICK_STATUS_WPCTL", s.wpctl)
         s.max_volume = float(env("BRICK_STATUS_MAX_VOLUME", s.max_volume))

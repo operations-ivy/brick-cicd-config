@@ -1,0 +1,12 @@
+# systemd user unit: installed to ~/.config/systemd/user/ by install.sh.
+# The movie and TV player over the board. Not enabled: the COIN button starts it
+# (brick-status), and it ends itself.
+[Unit]
+Description=brick-movies: the movie and TV player over the board
+
+[Service]
+WorkingDirectory=%h/brick-cicd-config/brick-movies
+ExecStart=/usr/bin/python3 -m brick_movies
+Environment=XDG_RUNTIME_DIR=/run/user/%U WAYLAND_DISPLAY=wayland-0 PYTHONUNBUFFERED=1 LOG_FORMAT=json
+# However it ended, the buttons are the board's again.
+ExecStopPost=-/usr/bin/rm -f %t/brick-movies.playing

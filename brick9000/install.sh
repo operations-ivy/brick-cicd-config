@@ -60,6 +60,7 @@ cp "$here/brick-status.service" "$here/brick-plasma.service" "$here/brick-deploy
     "$here/brick-retro.service" "$here/brick-roms.service" "$here/brick-roms.timer" \
     "$here/brick-saves.service" "$here/brick-saves.timer" \
     "$here/brick-videos.service" "$here/brick-videos.timer" \
+    "$here/brick-movies.service" "$here/brick-movies-prepare.service" "$here/brick-movies-prepare.timer" \
     "$here/brick-wifi-watchdog.service" "$here/brick-wifi-watchdog.timer" \
     ~/.config/systemd/user/
 cp "$here/labwc-autostart" ~/.config/labwc/autostart
@@ -81,6 +82,8 @@ else
     echo 'XCURSOR_THEME=brick-blank' >>~/.config/labwc/environment
 fi
 
+# brick-movies: the movie and TV player (mpv draws the films, pygame holds the window)
+sudo apt-get install -y --no-install-recommends mpv python3-mpv python3-pygame python3-opengl python3-pil libgles2
 # brick-retro: retro games over the board with a Bluetooth controller
 # (README, "Games").
 sudo apt-get install -y retroarch libretro-nestopia libretro-snes9x libretro-gambatte libretro-mgba \
@@ -227,7 +230,7 @@ systemctl --user enable --now mdns-alias@jenkins mdns-alias@brick-status
 systemctl --user enable brick-plasma brick-status
 systemctl --user restart brick-plasma brick-status
 systemctl --user enable --now brick-deploy.timer brick-mirror.timer brick-roms.timer brick-saves.timer \
-    brick-wifi-watchdog.timer brick-videos.timer
+    brick-wifi-watchdog.timer brick-videos.timer brick-movies-prepare.timer
 systemctl --user enable brick-retro
 systemctl --user restart brick-retro
 echo "brick-status installed. Log out and back in (or reboot) to start the kiosk."

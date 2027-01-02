@@ -528,10 +528,9 @@ button (Enter, `KEY_ENTER`) twice within 1.5 seconds starts the `check-all` Jenk
 from `~/.config/brick-jenkins/secrets/webhook_secret`. One press only arms it
 (a white flash); the lights then answer blue (started) or amber (Jenkins
 unreachable), show the job's stages, and end green (passed, 30 s) or red
-(failed, 5 min). The front-left button (Coin, `KEY_I`) is free: it worked the Hue lamp beside
-the cabinet through Home Assistant until that lamp became brick1982's
-(2026-12-04), which drives it over its own Bluetooth with its own shows
-(brick-panel).
+(failed, 5 min). The front-left button (Coin, `KEY_I`) opens the movie player ("The movie
+player", below) and, in it, goes back. While the player is open every key is
+its own; the side button closes it and puts the board to sleep.
 Under the speaker, the Ring cameras' batteries (`board.yaml`'s
 `cameras`, `cameras.py`): amber under 25 %, red under 10 %. Home Assistant
 writes each battery change to Kafka's `home-assistant.batteries`, and the board
@@ -1028,6 +1027,33 @@ bluetoothctl
   trust <MAC>
   connect <MAC>
 ```
+
+### The movie player
+
+`brick-movies/` (the user's design, 2027-01-01) is the cabinet's own player for
+films and shows, opened with COIN. The stick picks (left and right: Movies or
+TV), ENT plays and pauses, COIN goes back. During a film, left and right skip 30
+seconds and up turns subtitles on. It remembers where each one was left.
+
+- **What it is:** one full-screen window (pygame, OpenGL ES) that draws the
+  menu, and mpv (libmpv) drawing the film into a texture of it. Films stream
+  from the movies share (`/mnt/brick/movies`, below), everything in `480p/`;
+  nothing is copied to the SD card.
+- **Why playing is instant:** once the stick rests on a title for a quarter of a
+  second, its film opens behind its picture, paused where it was left. ENT only
+  un-pauses it.
+- **Scanlines over the films too, at no cost:** they're one multiplication in
+  the shader that draws everything. The board's are a layer the browser blends
+  over the page, which ran the Pi at 77 °C when it repainted every frame.
+  A film takes about a third of one core.
+- **brick-movies-prepare.timer** (every half hour) lists the share and makes each
+  new title's picture and length, about 2 seconds each, at low priority. It stops
+  while a film or a game is open.
+- **Files:** `~/.local/state/brick-movies`: `index.json`, `positions.json`,
+  `stills/`. Logs: `journalctl --user -u brick-movies` (`wait_ms` is how long ENT
+  took to start the film).
+
+RetroArch's playlists below stay until the games leave this machine.
 
 ### Movies and TV
 

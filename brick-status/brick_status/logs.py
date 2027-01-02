@@ -6,7 +6,7 @@ facts as fields) when LOG_FORMAT=json, as the systemd units set it;
 structlog's console renderer otherwise, for a terminal. Stdlib loggers go
 through the same renderer, so a process never mixes formats.
 
-brick-plasma and brick-retro use this same file (a symlink in each package).
+brick-plasma, brick-retro and brick-movies use this same file (a symlink in each package).
 """
 
 import logging

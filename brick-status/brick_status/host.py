@@ -21,6 +21,14 @@ def sshd_running() -> bool:
         return False
 
 
+def start_unit(unit: str) -> bool:
+    """Ask systemd for a user unit, without waiting for it; False if it couldn't be asked."""
+    try:
+        return subprocess.run(["systemctl", "--user", "--no-block", "start", unit], timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def internet_up(probes=INTERNET_PROBES, timeout: float = 2.0) -> bool:
     """True if any probe accepts a TCP connection."""
     for addr in probes:

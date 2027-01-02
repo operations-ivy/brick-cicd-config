@@ -1675,8 +1675,11 @@ class JenkinsJobsTest(unittest.TestCase):
         # package brick9000 installs must be in it too, except the hardware
         # ones the tests stub, and confluent-kafka: cameras.py imports it
         # only if it's there and no test needs it. structlog was missing
-        # (test-all #48).
-        hardware = {"python3-evdev", "python3-libgpiod", "python3-confluent-kafka"}
+        # (test-all #48). The movie player's screen and film parts need a real
+        # screen, and no test imports them; its drawing tests need Pillow,
+        # skip without it, and run in the "tests" check on GitHub.
+        hardware = {"python3-evdev", "python3-libgpiod", "python3-confluent-kafka",
+                    "python3-mpv", "python3-pygame", "python3-opengl", "python3-pil"}
         installed = set(re.findall(r"python3-[\w-]+", (BRICK9000 / "install.sh").read_text()))
         dockerfile = (JENKINS / "Dockerfile").read_text()
         packages = set(re.findall(r"python3-[\w-]+", dockerfile))
@@ -1831,6 +1834,21 @@ def timer(unit, next_s, enabled=None, running=False):
     if enabled is not None:
         t["enabled"] = enabled
     return t
+
+
+class MoviesTest(unittest.TestCase):
+    def test_start_unit_does_not_wait_for_the_player(self):
+        with mock.patch.object(host.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            self.assertTrue(host.start_unit(Settings().movies_unit))
+        self.assertEqual(run.call_args.args[0], ["systemctl", "--user", "--no-block", "start", "brick-movies.service"])
+
+    def test_no_systemd_is_not_a_crash(self):
+        with mock.patch.object(host.subprocess, "run", side_effect=OSError):
+            self.assertFalse(host.start_unit("brick-movies.service"))
+
+    def test_the_flag_is_the_one_the_unit_removes(self):
+        unit = (BRICK9000 / "brick-movies.service").read_text()
+        self.assertIn("%t/" + Path(Settings().movies_flag).name, unit)
 
 
 class UnitsTest(unittest.TestCase):
