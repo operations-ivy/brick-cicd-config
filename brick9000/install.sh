@@ -197,6 +197,15 @@ movies_share=$(sed -n 's/^BRICK_MOVIES_SHARE=//p' ~/.config/brick-retro/env | ta
 movies_share=${movies_share:-//192.168.1.225/movies}
 movies_cred=/etc/brick-media-shares/media.cred
 movies_line="$movies_share /mnt/brick/movies cifs ro,credentials=$movies_cred,uid=$(id -u),gid=$(id -g),file_mode=0444,dir_mode=0555,vers=3.1.1,iocharset=utf8,noauto,x-systemd.automount,x-systemd.idle-timeout=10min,x-systemd.mount-timeout=15s,_netdev,nofail 0 0"
+# The share's address over the cable, through sprawl-worker-3 (the wired segment's
+# gateway): a film's first 8 MB in 0.15 s, 1.8 s over Wi-Fi (2027-01-02). With the
+# cable out the route goes too, and the share is reached over Wi-Fi.
+movies_route='192.168.1.225/32 10.77.0.23 src=10.77.0.30'
+if nmcli -t -f NAME con show | grep -qx brick-wired &&
+    ! nmcli -g ipv4.routes con show brick-wired | grep -qF '192.168.1.225/32'; then
+    sudo nmcli con mod brick-wired +ipv4.routes "$movies_route"
+    sudo nmcli device reapply eth0
+fi
 sudo mkdir -p /mnt/brick/movies
 if ! grep -qxF "$movies_line" /etc/fstab; then
     sudo sed -i '\| /mnt/brick/movies cifs |d; /^# brick-videos:/d' /etc/fstab

@@ -1,5 +1,6 @@
 """The front-panel buttons and the HDMI screen."""
 
+import select
 import subprocess
 import time
 from collections.abc import Callable
@@ -30,13 +31,40 @@ class Debouncer:
         self._released[code] = t
 
 
+LEND_CHECK = 0.1  # seconds between looks at whether another program wants the buttons
+
+
+class Grab:
+    """Keeps the buttons to this program, except while they're lent to another.
+
+    It only changes hands with every button up: a program that sees a press but
+    not its release takes the button as held, and misses its next press.
+    """
+
+    def __init__(self, device, lent: Callable[[], bool]):
+        self.device, self.lent = device, lent
+        self.grabbed = False
+
+    def settle(self) -> None:
+        wanted = not self.lent()
+        if wanted == self.grabbed or self.device.active_keys():
+            return
+        if wanted:
+            self.device.grab()
+        else:
+            self.device.ungrab()
+        self.grabbed = wanted
+
+
 def watch_buttons(device_name: str, on_key: Callable[[int], None],
-                  on_release: Callable[[int], None] | None = None) -> None:
+                  on_release: Callable[[int], None] | None = None,
+                  lent: Callable[[], bool] = lambda: False) -> None:
     """Call on_key(code) for each key press on the named input device, forever,
     and on_release(code) for each key-up, each key-down through the Debouncer.
 
     The device is grabbed so presses only reach brick-status, not Chromium
-    (Space would scroll the page, arrows would move around it).
+    (Space would scroll the page, arrows would move around it). While lent()
+    says so (the movie player is open), they reach the program on screen too.
     """
     import evdev  # apt: python3-evdev; imported here so tests don't need it
 
@@ -54,17 +82,21 @@ def watch_buttons(device_name: str, on_key: Callable[[int], None],
             time.sleep(10)
             continue
         try:
-            device.grab()
+            grab = Grab(device, lent)
             log.info("reading buttons", device=device.path)
-            for event in device.read_loop():
-                if event.type != evdev.ecodes.EV_KEY:
+            while True:
+                grab.settle()
+                if not select.select([device], [], [], LEND_CHECK)[0]:
                     continue
-                if event.value == 1 and debounce.press(event.code, event.timestamp()):
-                    on_key(event.code)
-                elif event.value == 0:
-                    debounce.release(event.code, event.timestamp())
-                    if on_release is not None:
-                        on_release(event.code)
+                for event in device.read():
+                    if event.type != evdev.ecodes.EV_KEY:
+                        continue
+                    if event.value == 1 and debounce.press(event.code, event.timestamp()):
+                        on_key(event.code)
+                    elif event.value == 0:
+                        debounce.release(event.code, event.timestamp())
+                        if on_release is not None:
+                            on_release(event.code)
         except OSError as e:
             log.warning("input device lost", error=str(e))
             time.sleep(5)

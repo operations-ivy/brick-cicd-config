@@ -23,7 +23,7 @@ from unittest import mock
 import structlog
 from structlog.testing import capture_logs
 
-from brick_status import (board_metrics, jobs, checks, logs, crt_activity, crt_gallery, host, lights, matrix, metrics, notify,
+from brick_status import (board_metrics, jobs, checks, logs, crt_activity, crt_gallery, hardware, host, lights, matrix, metrics, notify,
                           night_shift, party, party_sound, shipped, side, units, volume, web)
 from brick_status.__main__ import button_name
 from brick_status.board import ACTIVE, IDLE, QUIET, Board, QuietSchedule, in_quiet_hours
@@ -1820,6 +1820,36 @@ class ActivityTest(unittest.TestCase):
 
     def test_no_plasma_api_means_nothing_running(self):
         self.assertFalse(lights.Activity("http://127.0.0.1:1").running())
+
+
+class GrabTest(unittest.TestCase):
+    """The buttons go to the movie player while it's open (hardware.Grab)."""
+
+    def setUp(self):
+        self.device = mock.Mock()
+        self.device.active_keys.return_value = []
+        self.open = False
+        self.grab = hardware.Grab(self.device, lambda: self.open)
+        self.grab.settle()
+
+    def test_lent_while_the_player_is_open(self):
+        self.device.grab.assert_called_once_with()
+        self.open = True
+        self.grab.settle()
+        self.grab.settle()
+        self.device.ungrab.assert_called_once_with()
+        self.open = False
+        self.grab.settle()
+        self.assertEqual(self.device.grab.call_count, 2)
+
+    def test_never_changes_hands_with_a_button_down(self):
+        self.device.active_keys.return_value = [23]
+        self.open = True
+        self.grab.settle()
+        self.device.ungrab.assert_not_called()
+        self.device.active_keys.return_value = []
+        self.grab.settle()
+        self.device.ungrab.assert_called_once_with()
 
 
 if __name__ == "__main__":
