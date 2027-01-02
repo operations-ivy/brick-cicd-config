@@ -1,0 +1,10 @@
+# systemd user unit: installed to ~/.config/systemd/user/ by install.sh.
+[Unit]
+Description=Look for new films and episodes every half hour
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=30min
+
+[Install]
+WantedBy=timers.target

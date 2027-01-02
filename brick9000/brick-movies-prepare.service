@@ -1,0 +1,13 @@
+# systemd user unit: installed to ~/.config/systemd/user/ by install.sh.
+[Unit]
+Description=The movie player's list, film lengths and pictures (brick_movies prepare)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=19
+WorkingDirectory=%h/brick-cicd-config/brick-movies
+ExecStart=/usr/bin/python3 -m brick_movies prepare
+Environment=LOG_FORMAT=json
+# How the run went, for Prometheus (brick_status/jobs.py); '-': never fails the run.
+ExecStopPost=-/usr/bin/env PYTHONPATH=%h/brick-cicd-config/brick-status python3 -m brick_status.jobs brick-movies-prepare

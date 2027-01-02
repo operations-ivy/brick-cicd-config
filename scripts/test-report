@@ -48,7 +48,7 @@ def main() -> int:
     commit = subprocess.check_output(["git", "-C", root, "rev-parse", "--short", "HEAD"], text=True).strip()
 
     tests = unittest.TestSuite()
-    for pkg, start in (("brick-status", "tests"), ("brick-plasma", "tests"), ("brick-retro", "tests"), (".", "functional")):
+    for pkg, start in (("brick-status", "tests"), ("brick-plasma", "tests"), ("brick-retro", "tests"), ("brick-movies", "tests"), (".", "functional")):
         # Both packages call their test package "tests": load each from its own
         # directory, forgetting the previous one.
         for name in [m for m in sys.modules if m == "tests" or m.startswith("tests.")]:

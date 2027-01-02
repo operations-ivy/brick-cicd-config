@@ -211,6 +211,14 @@ def main() -> None:
     def on_key(code: int) -> None:
         now = time.time()
         bm.BUTTONS.inc(button=button_name(code))
+        if code != KEY_WAKE and os.path.exists(settings.movies_flag):
+            return  # the movie player is open: the keys are its own (SIDE closes it, then sleeps)
+        if code == KEY_COIN:
+            if board.mode(now) != QUIET and not os.path.exists(settings.retro_flag):
+                board.wake(now)
+                log.info("movies", did="opened" if host.start_unit(settings.movies_unit) else "could not open")
+                wake.set()
+            return
         if code == KEY_PARTY:
             # Any time, quiet hours too; not while a game is open (1UP is a
             # game's button then).
@@ -264,7 +272,7 @@ def main() -> None:
         wake.wait(timeout=1.0)
         wake.clear()
         now = time.time()
-        if os.path.exists(settings.retro_flag):  # a game is open over the board
+        if os.path.exists(settings.retro_flag) or os.path.exists(settings.movies_flag):  # something is open over the board
             board.keep_awake(now, 60)
         mode = board.mode(now)
         bm.one_hot(bm.MODE, "mode", mode, ("idle", "active", "quiet"))
