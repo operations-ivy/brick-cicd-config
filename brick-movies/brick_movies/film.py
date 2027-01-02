@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 from collections.abc import Callable
 from pathlib import Path
 
@@ -12,13 +13,21 @@ from .screen import FilmTexture, lookup_address
 QUIETER = 79.4  # mpv's volume is cubic: this is 6 dB down, as RetroArch is here (the cabinet's speaker is loud)
 
 
+@ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint)
+def no_fence(_condition: int, _flags: int) -> None:
+    """glFenceSync for mpv: none. Drawing into a texture, mpv 0.40 makes one per frame and
+    never frees it, each an open file: a film stopped after 40 seconds, at 1024 of them."""
+
+
 class Film:
     def __init__(self, wake: Callable[[], None]):
         # ao=pulse: RetroArch's own notes on this machine (brick9000/retroarch/retroarch.cfg).
         self.player = mpv.MPV(vo="libmpv", ao="pulse", hwdec="no", profile="fast", pause=True, keep_open=True, hr_seek="no",
-                              volume=QUIETER, sub_visibility=False, cache=True, demuxer_max_bytes="64MiB", demuxer_max_back_bytes="16MiB")
+                              volume=QUIETER, sub_visibility=False, vd_lavc_dr="no", cache=True, demuxer_max_bytes="64MiB", demuxer_max_back_bytes="16MiB")
         address = lookup_address()
-        self._lookup = mpv.MpvGlGetProcAddressFn(lambda _context, name: address(name))  # kept: mpv calls it later
+        fence = ctypes.cast(no_fence, ctypes.c_void_p).value
+        # Kept: mpv calls it later.
+        self._lookup = mpv.MpvGlGetProcAddressFn(lambda _context, name: fence if name == b"glFenceSync" else address(name))
         self.context = mpv.MpvRenderContext(self.player, "opengl", opengl_init_params={"get_proc_address": self._lookup})
         self.context.update_cb = wake
         self.texture = FilmTexture()
