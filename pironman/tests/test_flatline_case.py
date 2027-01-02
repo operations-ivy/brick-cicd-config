@@ -1,5 +1,6 @@
 """The heart monitor's shapes, its moods and its care for the burned-in screen."""
 
+import itertools
 import tempfile
 import unittest
 from pathlib import Path
@@ -54,7 +55,7 @@ class Pulse(unittest.TestCase):
         watch(monitor, 30)
         self.assertGreater(monitor.bpm, case.BUSY_BPM - 2)
         heights = [height for height in monitor.heights if height is not None]
-        peaks = sum(1 for before, here in zip(heights, heights[1:]) if here < 20 <= before)
+        peaks = sum(1 for before, here in itertools.pairwise(heights) if here < 20 <= before)
         expected = case.SWEEP_S * (case.W - case.GAP_PX) / case.W * monitor.bpm / 60
         self.assertAlmostEqual(peaks, expected, delta=1.1)
 

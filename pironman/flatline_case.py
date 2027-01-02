@@ -19,6 +19,7 @@ The LEDs are the other cases' show (brick_neon_leds.py), dimmed, and flash with 
 
 from __future__ import annotations
 
+import itertools
 import math
 import os
 import re
@@ -41,6 +42,7 @@ SWEEP_S = 2.6  # the trace crosses the screen
 GAP_PX = 16  # dark ahead of the sweep
 STROKE_PX = 3
 PEAK_PX = 34.0
+PEAK_AT = 0.30  # where in a beat the tall spike comes
 DRIFT_PX, DRIFT_S = 7.0, 1500.0  # the trace's height wanders, against wear
 BASELINE_Y = 42.0
 REST_BPM, BUSY_BPM = 50.0, 130.0
@@ -57,7 +59,7 @@ USAGE = "usage: flatline_case.py [--off | --preview OUT.png [SECONDS [TITLE]]]"
 
 def heartbeat(phase: float) -> float:
     """One beat, phase 0-1, as height over the baseline (1 is the peak): P, QRS and T."""
-    waves = ((0.16, 0.030, 0.14), (0.265, 0.011, -0.16), (0.30, 0.014, 1.0), (0.335, 0.012, -0.30), (0.56, 0.050, 0.24))
+    waves = ((0.16, 0.030, 0.14), (0.265, 0.011, -0.16), (PEAK_AT, 0.014, 1.0), (0.335, 0.012, -0.30), (0.56, 0.050, 0.24))
     return sum(height * math.exp(-(((phase - at) / width) ** 2)) for at, width, height in waves)
 
 
@@ -108,6 +110,11 @@ class Monitor:
     def flat(self) -> bool:
         return not self.game and self.clock - self.menu_since > IDLE_S
 
+    @property
+    def head(self) -> int:
+        """The column the sweep has reached."""
+        return int(self.clock / SWEEP_S * W) % W
+
     def _beat(self, seconds: float) -> float:
         """Move the heart on and return the trace's height."""
         if self.flat:
@@ -118,7 +125,7 @@ class Monitor:
         self.bpm += (target - self.bpm) * min(1.0, seconds / 4)
         before = self.phase
         self.phase = (before + seconds * self.bpm / 60) % 1.0
-        self.beat_age = 0.0 if before < 0.30 <= self.phase else self.beat_age + seconds
+        self.beat_age = 0.0 if before < PEAK_AT <= self.phase else self.beat_age + seconds
         return heartbeat(self.phase)
 
     def step(self, seconds: float) -> Image.Image:
@@ -126,7 +133,7 @@ class Monitor:
         for _ in range(steps):
             self.clock += seconds / steps
             height = self._beat(seconds / steps)
-            at = int(self.clock / SWEEP_S * W) % W
+            at = self.head
             drift = DRIFT_PX * math.sin(2 * math.pi * self.clock / DRIFT_S)
             if at == self.column and abs(height) < abs(self.height):
                 continue  # a column shows the most of what passed through it, so no peak is lost
@@ -148,11 +155,10 @@ class Monitor:
     def _trace(self) -> Image.Image:
         image = Image.new("1", (W, H))
         draw = ImageDraw.Draw(image)
-        for column in range(1, W):
-            left, right = self.heights[column - 1], self.heights[column]
+        for column, (left, right) in enumerate(itertools.pairwise(self.heights), start=1):
             if left is not None and right is not None:
                 draw.line((column - 1, left, column, right), fill=1, width=STROKE_PX)
-        head = int(self.clock / SWEEP_S * W) % W
+        head = self.head
         if (height := self.heights[head]) is not None:
             draw.ellipse((head - 3, height - 3, head + 3, height + 3), fill=1)
         return image
@@ -207,7 +213,7 @@ class Fans:
 def read_game() -> str:
     try:
         return GAME_FILE.read_text().strip()
-    except OSError:
+    except FileNotFoundError:  # no game running: the hook removes the file
         return ""
 
 
@@ -218,14 +224,18 @@ def run(off: bool = False) -> int:
     oled = sea.Oled()
     strip = neopixel_spi.NeoPixel_SPI(board.SPI(), neon.COUNT, pixel_order=neopixel_spi.GRB, auto_write=False)
 
-    def stop(*_) -> None:
+    def blank() -> None:
         strip.fill(0)
         strip.show()
         oled.off()
+
+    def stop(*_: object) -> None:
+        blank()
         sys.exit(0)
 
     if off:
-        stop()
+        blank()
+        return 0
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     monitor, fans = Monitor(load=CpuLoad()), Fans()
